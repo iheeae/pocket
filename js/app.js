@@ -1019,6 +1019,7 @@ async function onSubmit(e) {
   const fd = new FormData(f);
 
   if (kind === 'paste') return pasteSubmit(f, fd);
+  if (kind === 'sched') return schedSubmit(f, fd);
 
   if (kind === 'setup') {
     if (fd.get('pin') !== fd.get('pin2')) return showSetup('PIN не совпадает');
@@ -1622,9 +1623,19 @@ function renderLoan() {
   <section class="card"><h3>Остаток долга</h3><div id="loan-legend"></div><div class="colbox" id="loan-line"></div></section>
   <section class="card"><h3>Из чего состоят платежи (ближайшие 12)</h3>${legendHTML([['s1', 'в погашение долга'], ['s2', 'проценты банку']])}<div class="colbox" id="loan-stack"></div></section>
 
-  <details class="card"><summary>График платежей (${c.rows.length}) ${H('✓ — записанный платёж, ⚡ — досрочка, ⚠ — дата прошла, платёж не записан.')}</summary>
+  ${(() => {
+    const ch = C.scheduleCheck(S.config, l);
+    return `<section class="card">
+      <h3>График банка ${H('Таблица платежей из приложения банка. По её датам проценты и тело берутся из банка, а не из расчёта, пока остаток долга совпадает. После досрочки — вставить новый график.')}</h3>
+      ${ch ? `<p class="small">Платежей: ${ch.rows} · ${fmtS(ch.from)} ${ch.from.slice(0, 4)} — ${fmtS(ch.to)} ${ch.to.slice(0, 4)}</p>
+        <p class="muted small">${ch.maxDiff < 0.01 ? 'Расчёт совпадает с банком до копейки' : `Свой расчёт расходится с банком до ${fmt(ch.maxDiff)} в платеже ${C.fmtDate(ch.at)}`}</p>` : '<p class="muted small">Не загружен — проценты по расчёту.</p>'}
+      <div class="toolbar"><button class="btn" data-act="loan-sched" data-id="${esc(l.id)}">${ch ? 'Заменить' : 'Вставить график'}</button>${ch ? `<button class="btn danger" data-act="loan-sched-del" data-id="${esc(l.id)}">Убрать</button>` : ''}</div>
+    </section>`;
+  })()}
+
+  <details class="card"><summary>График платежей (${c.rows.length}) ${H('✓ — записанный платёж, ⚡ — досрочка, ⚠ — дата прошла, платёж не записан, б — цифры из графика банка.')}</summary>
     <table class="tbl"><thead><tr><th>Дата</th><th>Платёж</th><th>%</th><th>Долг</th><th>Остаток</th></tr></thead><tbody>
-    ${c.rows.map((r) => `<tr class="k-${r.kind}"><td>${r.date.slice(8)}.${r.date.slice(5, 7)}.${r.date.slice(2, 4)}${r.kind === 'prepay' ? ' ⚡' : r.kind === 'due' ? ' ⚠' : r.kind === 'fact' ? ' ✓' : ''}</td><td>${fmt(r.payment)}</td><td>${fmt(r.interest)}</td><td>${fmt(r.principal)}</td><td>${fmt(r.balance)}</td></tr>`).join('')}
+    ${c.rows.map((r) => `<tr class="k-${r.kind}"><td>${r.date.slice(8)}.${r.date.slice(5, 7)}.${r.date.slice(2, 4)}${r.kind === 'prepay' ? ' ⚡' : r.kind === 'due' ? ' ⚠' : r.kind === 'fact' ? ' ✓' : ''}${r.bank ? ' <small class="muted">б</small>' : ''}</td><td>${fmt(r.payment)}</td><td>${fmt(r.interest)}</td><td>${fmt(r.principal)}</td><td>${fmt(r.balance)}</td></tr>`).join('')}
     </tbody></table>
   </details>
 
@@ -1760,6 +1771,14 @@ function loanAction(act, b) {
   }
   if (act === 'loan-new') return loanSheet(null);
   if (act === 'loan-edit') return loanSheet(id);
+  if (act === 'loan-sched') return schedSheet(id);
+  if (act === 'loan-sched-del') {
+    if (!confirmDel(b)) return;
+    return busy(async () => {
+      await saveConfig((d) => ({ ...d, loans: d.loans.map((x) => (x.id === id ? (({ schedule, ...rest }) => rest)(x) : x)) }), `кредит ${l.name}: график банка убран`);
+      rerender();
+    });
+  }
   if (act === 'loan-pay' || act === 'loan-prepay') {
     const c = C.loanCalc(S.config, l, allTx());
     return txSheet(null, {
@@ -2620,6 +2639,30 @@ async function initRepo(fd) {
     }
   }
   await S.repo.putJSON('data/config.json', tpl, undefined, 'init: стартовая структура');
+}
+
+// ================= График банка =================
+function schedSheet(id, err = '', text = '') {
+  openSheet(`<form data-form="sched" data-id="${esc(id)}" class="cfgform" autocomplete="off">
+    <div class="sheet-h"><b>График банка ${H('Скопируйте таблицу графика из приложения или выписки банка (вместе с датами и суммами) и вставьте сюда. Подойдёт и текст из PDF. Строки без даты и сумм пропускаются.')}</b><button type="button" class="btn link" data-act="sheet-close">Закрыть</button></div>
+    <label>Таблица<textarea name="text" rows="10" spellcheck="false" placeholder="11.12.2026  6 787,96  1 210,93  5 577,03  182 674,98">${esc(text)}</textarea></label>
+    ${err ? `<p class="err">${esc(err)}</p>` : ''}
+    <div class="sheet-actions"><button class="btn primary" type="submit">Сохранить</button></div>
+  </form>`);
+}
+
+function schedSubmit(f, fd) {
+  const id = f.dataset.id;
+  const l = (S.config.loans || []).find((x) => x.id === id);
+  const text = fd.get('text') || '';
+  const rows = C.parseSchedule(text, l?.rate);
+  if (!rows.length) return schedSheet(id, 'Не нашлось ни одной строки с датой и суммами «платёж = долг + проценты»', text);
+  return busy(async () => {
+    await saveConfig((d) => ({ ...d, loans: d.loans.map((x) => (x.id === id ? { ...x, schedule: rows } : x)) }), `кредит ${l.name}: график банка (${rows.length})`);
+    closeSheet();
+    toast(`График сохранён: ${rows.length} платежей`);
+    rerender();
+  });
 }
 
 // ================= Вставка операций (JSON от ассистента) =================
