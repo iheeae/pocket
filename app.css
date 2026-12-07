@@ -453,3 +453,4 @@ input:disabled { opacity: .6; }
 .tier-row input[readonly] { opacity: .6; }
 .chk-list { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 4px 0 6px; }
 .chk-list .check { margin: 0; }
+details.adv { margin-bottom: 10px; }

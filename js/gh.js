@@ -59,6 +59,10 @@ export class Repo {
     return this.req('GET', '');
   }
 
+  async branchExists(b) {
+    return !!(await this.req('GET', `/branches/${encodeURIComponent(b)}`));
+  }
+
   async getJSON(path) {
     const r = await this.req('GET', `/contents/${encodePath(path)}?ref=${encodeURIComponent(this.branch)}`);
     if (!r) return null;

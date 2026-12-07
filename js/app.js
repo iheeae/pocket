@@ -5,7 +5,7 @@ import { $, $$, esc, toast, download, parseAmount, openSheet, closeSheet } from 
 import { makeXlsx } from './xlsx.js';
 import { barsHTML, applyWidths, columnsSVG, attachTooltip, lineSVG, attachLineTooltip, barsSVG, legendHTML, calendarHTML } from './charts.js';
 
-const APP_VERSION = '1.3.1';
+const APP_VERSION = '1.3.2';
 const LOCK_AFTER_MS = 5 * 60 * 1000;
 
 // Защита от встраивания в чужие страницы.
@@ -86,7 +86,9 @@ function showSetup(err = '') {
       <label>Владелец<input name="owner" value="${esc(localStorage.getItem('pocket.owner') || '')}" placeholder="логин GitHub" required autocapitalize="off"></label>
       <label>Репозиторий<input name="repo" value="${esc(localStorage.getItem('pocket.repo') || '')}" placeholder="finance" required autocapitalize="off"></label>
     </div>
-    <label>Ветка<input name="branch" value="${esc(localStorage.getItem('pocket.branch') || 'main')}" required autocapitalize="off"></label>
+    <details class="adv"><summary class="muted small">Дополнительно</summary>
+      <label>Ветка<input name="branch" value="" placeholder="основная ветка репозитория" autocapitalize="off"></label>
+    </details>
     <label>Токен<input name="token" type="password" required placeholder="github_pat_…" autocomplete="off"></label>
     <label>PIN или пароль<input name="pin" type="password" required minlength="6" inputmode="numeric" autocomplete="new-password"></label>
     <label>Ещё раз<input name="pin2" type="password" required minlength="6" inputmode="numeric" autocomplete="new-password"></label>
@@ -123,10 +125,25 @@ async function start(repo) {
   shell(true);
   $('#main').innerHTML = '<div class="skel" aria-label="Загрузка"><i></i><i></i><i></i><i></i></div>';
   try {
+    if (!(await repo.branchExists(repo.branch))) {
+      const info = await repo.check();
+      if (info?.default_branch && info.default_branch !== repo.branch) {
+        repo.branch = info.default_branch;
+        const v = V.load();
+        if (v) {
+          v.meta = { ...v.meta, branch: repo.branch };
+          localStorage.setItem('pocket.vault.v1', JSON.stringify(v));
+        }
+      }
+    }
     await loadAll();
     go(S.view);
   } catch (e) {
-    if (e.empty) return showInit();
+    if (e.empty) {
+      const hasData = (await S.repo.list('data').catch(() => [])).length || (await S.repo.list('data/tx').catch(() => [])).length;
+      if (hasData) return fail(new Error('В репозитории есть данные, но нет data/config.json — что-то не так, первый запуск не предлагаю'));
+      return showInit();
+    }
     fail(e);
   }
 }
@@ -950,13 +967,17 @@ async function onSubmit(e) {
 
   if (kind === 'setup') {
     if (fd.get('pin') !== fd.get('pin2')) return showSetup('PIN не совпадает');
-    const meta = { owner: fd.get('owner').trim(), repo: fd.get('repo').trim(), branch: fd.get('branch').trim() };
+    const meta = { owner: fd.get('owner').trim(), repo: fd.get('repo').trim(), branch: (fd.get('branch') || '').trim() };
     const repo = new Repo({ ...meta, token: fd.get('token').trim() });
     try {
       f.querySelector('button[type=submit]').disabled = true;
       const info = await repo.check();
       if (!info) return showSetup('Репозиторий не найден или токен не даёт к нему доступа');
       if (!info.private) return showSetup('Репозиторий публичный! Данные должны лежать только в приватном.');
+      // ветку берём основную из настроек репозитория, если не указана явно
+      meta.branch = meta.branch || info.default_branch;
+      repo.branch = meta.branch;
+      if (!(await repo.branchExists(meta.branch))) return showSetup(`В репозитории нет ветки «${meta.branch}»`);
       await V.seal(fd.get('token').trim(), fd.get('pin'), meta);
       localStorage.setItem('pocket.owner', meta.owner);
       localStorage.setItem('pocket.repo', meta.repo);
@@ -2531,11 +2552,12 @@ function showInit(err = '') {
   $('#fab').hidden = true;
   $('#main').innerHTML = `
   <form class="card auth init" data-form="init">
-    <p>В репозитории <b>${esc(S.repo.owner)}/${esc(S.repo.repo)}</b> ещё нет данных. Создам стартовую структуру — потом всё можно поменять в настройках.</p>
+    <p>В репозитории <b>${esc(S.repo.owner)}/${esc(S.repo.repo)}</b> (ветка ${esc(S.repo.branch)}) ещё нет данных. Создам стартовую структуру — потом всё можно поменять в настройках.</p>
     <label class="opt"><input type="radio" name="tpl" value="simple" checked><span><b>Простой</b><br><small class="muted">Карта, наличные, накопления. Конверты на карте: еда, транспорт, быт, развлечения, обязательные, прочее; подушка и цели — на накопительном.</small></span></label>
     <label class="opt"><input type="radio" name="tpl" value="envelopes"><span><b>Конверты по счетам</b><br><small class="muted">Отдельный счёт под еду, платежи, подушку и цели — деньги физически разложены по накопительным счетам.</small></span></label>
     <label>Дата старта учёта<input type="date" name="date" value="${C.today()}" required></label>
-    <label class="check"><input type="checkbox" name="kit" checked> Положить инструкции для ассистентов и инструменты проверки (README, AGENTS.md, INPUT.md, tools/)</label>
+    <label class="check"><input type="checkbox" name="kit"> Положить инструкции для ИИ-ассистентов и скрипт проверки</label>
+    <p class="muted small">Нужно, только если учёт за тебя будет вести ИИ (например, записывать надиктованные траты): файлы объясняют ему формат данных и что можно трогать. Без ассистентов — не нужно.</p>
     ${err ? `<p class="err">${esc(err)}</p>` : ''}
     <button class="btn primary" type="submit">Создать</button>
     <p class="muted small">Ничего, кроме файлов в вашем репозитории, не создаётся. Данные никуда не отправляются.</p>
