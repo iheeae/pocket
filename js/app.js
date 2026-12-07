@@ -9,7 +9,7 @@ import * as Q from './qr.js';
 import * as B from './mascot.js';
 import { barsHTML, applyWidths, columnsSVG, attachTooltip, lineSVG, attachLineTooltip, barsSVG, legendHTML, calendarHTML } from './charts.js';
 
-const APP_VERSION = '1.15.1';
+const APP_VERSION = '1.15.2';
 const LOCK_AFTER_MS = 5 * 60 * 1000;
 
 // Защита от встраивания в чужие страницы.
@@ -481,7 +481,9 @@ function envRows(envs, R, st, editable = false) {
                <span class="env-sub">из ${fmtA(g.target, e.account)}${g.perPeriod ? ` · ${fmtA(g.perPeriod, e.account)} в период` : ''}</span>` : ''}
         ${extra}${eta}
       </button>`;
-      return editable && e.type !== 'unalloc' ? `<div class="env-wrap">${row}<button class="icon-btn sm" data-act="cfg-edit" data-kind="env" data-id="${esc(e.id)}" aria-label="Изменить конверт">${I('edit')}</button></div>` : row;
+      const pr = e.type === 'project' && (S.config.projects || []).find((p) => p.envelope === e.id);
+      const edit = pr ? `<button class="icon-btn sm" data-act="prj-open" data-id="${esc(pr.id)}" aria-label="Открыть заказ">${I('edit')}</button>` : `<button class="icon-btn sm" data-act="cfg-edit" data-kind="env" data-id="${esc(e.id)}" aria-label="Изменить конверт">${I('edit')}</button>`;
+      return editable && e.type !== 'unalloc' ? `<div class="env-wrap">${row}${edit}</div>` : row;
     })
     .join('');
 }
@@ -525,6 +527,7 @@ function renderHome() {
       return gs.length ? `<section class="card"><div class="h3row"><h3>Цели и подушка</h3><button class="btn link" data-act="nav" data-view="env">Конверты</button></div>${envRows(gs, R, C.envelopeStatus(S.config, tx))}</section>` : '';
     },
     debts: () => ((S.config.debts || []).length ? peopleCard(tx, 'Долги людей') : ''),
+    projects: () => ((S.config.projects || []).some((p) => p.status !== 'done') ? projectsCard(tx) : ''),
     forecast: () => forecastCard(),
     accounts: () => `<section class="card"><div class="h3row"><h3>Остатки на счетах</h3><button class="btn link" data-act="nav" data-view="env">Конверты</button></div>
       ${S.config.accounts.filter((a) => !a.archived || R.money[a.id]).map((a) => `<div class="settle"><span>${esc(withIco(a))}</span><b>${fmtA(R.money[a.id] || 0, a.id)}</b></div>`).join('')}</section>`,
@@ -554,6 +557,7 @@ const HOME_BLOCKS = [
   ['spend', 'Траты по категориям', 'Куда ушли деньги в текущем периоде', true],
   ['recent', 'Последние операции', '6 последних записей', true],
   ['goals', 'Цели и подушка', 'Сколько накоплено и когда соберётся', false],
+  ['projects', 'Заказы', 'Сколько получено и сколько ещё ждать от заказчиков', false],
   ['debts', 'Долги людей', 'Кто кому сколько должен', false],
   ['forecast', 'Прогноз денег', 'Сколько будет на счетах в ближайшие месяцы', false],
   ['accounts', 'Остатки на счетах', 'Сколько денег на каждом счёте', false],
@@ -749,6 +753,7 @@ function renderEnv() {
     <button class="btn" data-act="nav" data-view="plans">Планы</button>
   </div>
   ${cards}
+  ${projectsCard(allTx())}
   ${forecastCard()}`;
 }
 
@@ -1391,10 +1396,16 @@ function onClick(e) {
       S.filter = { from: b.dataset.d, to: b.dataset.d };
       go('ops');
       break;
-    case 'env':
+    case 'env': {
+      const pr = (S.config.projects || []).find((p) => p.envelope === b.dataset.id);
+      if (pr && S.view === 'env') {
+        prjSheet(pr.id);
+        break;
+      }
       S.filter = { envelope: b.dataset.id, ...(S.view === 'rep' || S.view === 'cat' ? rangeFilter() : {}) };
       go('ops');
       break;
+    }
     case 'ftype':
       S.filter = { ...S.filter, type: b.dataset.k || undefined, questions: undefined };
       rerender();
@@ -2133,8 +2144,7 @@ function renderLoans() {
   }).join('') || empty('Кредитов нет.', 'idle')}
   <div class="toolbar"><button class="btn" data-act="loan-new">+ Добавить кредит</button></div>
   ${loans.some((l) => l.archived) ? `<details class="card"><summary>Архив кредитов</summary>${loans.filter((l) => l.archived).map((l) => `<button class="cfg-link" data-act="loan" data-id="${esc(l.id)}"><span>${esc(l.name)}</span><span class="muted small">${esc(l.bank || '')}</span><span class="chev">›</span></button>`).join('')}</details>` : ''}
-  ${peopleCard(tx)}
-  ${projectsCard(tx)}`;
+  ${peopleCard(tx)}`;
 }
 
 // ---------- заказы ----------
