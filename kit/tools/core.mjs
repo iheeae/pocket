@@ -373,10 +373,56 @@ export function loanTx(config, loan, txs) {
   return sortTx(txs).filter((t) => t.type === 'expense' && (t.loan === loan.id || (!t.loan && first?.id === loan.id && loanCats.has(t.category))));
 }
 
+// ---------- график банка ----------
+// Разбор графика платежей, скопированного из банка (таблица, текст из PDF).
+// В строке ищется дата и суммы с копейками; из сумм находится тройка «платёж = долг + проценты», остаток — оставшаяся.
+const AMT_RE = /\d{1,3}(?:[ \u00a0\u202f]\d{3})*[.,]\d{2}(?!\d)|\d+[.,]\d{2}(?!\d)/g;
+export function parseSchedule(text, rate) {
+  const r = (rate || 0) / 100;
+  const out = [];
+  let prevDate = null;
+  for (const line of String(text || '').split(/\r?\n/)) {
+    let m = line.match(/(\d{2})\.(\d{2})\.(\d{4})/);
+    let date = m ? `${m[3]}-${m[2]}-${m[1]}` : null;
+    if (!date) {
+      m = line.match(/(\d{4})-(\d{2})-(\d{2})/);
+      date = m ? m[0] : null;
+    }
+    if (!date) continue;
+    const rest = line.replace(m[0], ' ');
+    const nums = (rest.match(AMT_RE) || []).map((x) => +x.replace(/[ \u00a0\u202f]/g, '').replace(',', '.'));
+    if (nums.length < 3) continue;
+    let best = null;
+    for (let k = 0; k < nums.length; k++)
+      for (let i = 0; i < nums.length; i++)
+        for (let j = i + 1; j < nums.length; j++) {
+          if (i === k || j === k || Math.abs(nums[i] + nums[j] - nums[k]) > 0.02) continue;
+          const others = nums.filter((_, x) => x !== i && x !== j && x !== k);
+          const balance = others.length ? Math.max(...others) : 0;
+          const days = prevDate ? dDiff(prevDate, date) : 30;
+          // что из двух — проценты: то, что ближе к остатку × ставку × дни / 365
+          const est = (balance + Math.min(nums[i], nums[j])) * r * days / 365;
+          const [interest, principal] = Math.abs(nums[i] - est) <= Math.abs(nums[j] - est) ? [nums[i], nums[j]] : [nums[j], nums[i]];
+          if (!best || nums[k] > best.payment) best = { date, payment: nums[k], principal, interest, balance };
+        }
+    if (best) {
+      out.push(best);
+      prevDate = date;
+    }
+  }
+  const seen = new Set();
+  return out.sort((a, b) => (a.date < b.date ? -1 : 1)).filter((x) => !seen.has(x.date) && seen.add(x.date));
+}
+
 // Полный расчёт: факт по записанным платежам + план до погашения.
-// opts: { extraMonthly, oneTime: {date, amount}, mode, ignoreFact }
+// opts: { extraMonthly, oneTime: {date, amount}, mode, ignoreFact, noSchedule }
+// Если у кредита есть график банка (loan.schedule) — проценты и тело по датам графика берутся оттуда,
+// пока остаток долга совпадает с графиком (после досрочки расчёт снова свой, до нового графика).
 export function loanCalc(config, loan, txs, opts = {}) {
   const r = (loan.rate || 0) / 100;
+  const sched = opts.noSchedule ? [] : (loan.schedule || []).filter((x) => x.date > loan.anchor.date);
+  // строка графика для даты платежа (банк может сдвинуть дату на пару дней) при совпадающем остатке
+  const schedFor = (date, B0) => sched.find((x) => Math.abs(dDiff(x.date, date)) <= 5 && Math.abs(round2(x.balance + x.principal) - B0) < 1);
   const i = r / 12;
   let B = loan.anchor.balance;
   let P = loan.payment;
@@ -393,6 +439,14 @@ export function loanCalc(config, loan, txs, opts = {}) {
     }
   };
   const apply = (date, amount, kind, pmode) => {
+    const s = kind !== 'prepay' && schedFor(date, B);
+    if (s && Math.abs(amount - s.payment) < 0.01) {
+      accrued = 0;
+      last = s.date > last ? s.date : last;
+      B = s.balance;
+      rows.push({ date, payment: s.payment, interest: s.interest, principal: s.principal, balance: B, kind, bank: true });
+      return { interest: s.interest, principal: s.principal };
+    }
     accrue(date);
     accrued = round2(accrued);
     const interest = Math.min(amount, accrued);
@@ -425,7 +479,8 @@ export function loanCalc(config, loan, txs, opts = {}) {
   const td = today();
   let oneTimeDone = !opts.oneTime?.amount;
   while (B > 0.01 && guard++ < 600) {
-    const next = nextPayDate(d, loan.pay_day || +loan.anchor.date.slice(8));
+    const sNext = sched.find((x) => x.date > d && Math.abs(round2(x.balance + x.principal) - B) < 1);
+    const next = sNext?.date || nextPayDate(d, loan.pay_day || +loan.anchor.date.slice(8));
     if (!oneTimeDone && opts.oneTime.date <= next) {
       const res = apply(opts.oneTime.date, Math.min(opts.oneTime.amount, round2(B + accrued + B * r * (opts.oneTime.date > last ? yearFrac(last, opts.oneTime.date) : 0))), 'prepay', opts.mode || loan.prepay_mode || 'term');
       interestFuture += res.interest;
@@ -434,7 +489,7 @@ export function loanCalc(config, loan, txs, opts = {}) {
     }
     accrue(next);
     const want = P + (opts.extraMonthly || 0);
-    const amount = Math.min(want, round2(B + accrued));
+    const amount = sNext && !opts.extraMonthly ? sNext.payment : Math.min(want, round2(B + accrued));
     const res = apply(next, amount, next < td ? 'due' : 'plan');
     interestFuture += res.interest;
     d = next;
@@ -455,6 +510,21 @@ export function loanCalc(config, loan, txs, opts = {}) {
     next: nextRow ? { date: nextRow.date, amount: nextRow.payment } : null,
     endless: guard >= 600,
   };
+}
+
+// Сверка расчёта с графиком банка: насколько свой расчёт расходится с банком по процентам.
+export function scheduleCheck(config, loan) {
+  if (!loan.schedule?.length) return null;
+  const own = loanCalc(config, loan, [], { ignoreFact: true, noSchedule: true }).rows;
+  let max = 0, at = null, n = 0;
+  for (const s of loan.schedule) {
+    const o = own.find((x) => Math.abs(dDiff(x.date, s.date)) <= 5);
+    if (!o) continue;
+    n++;
+    const d = Math.abs(o.interest - s.interest);
+    if (d > max) { max = round2(d); at = s.date; }
+  }
+  return { rows: loan.schedule.length, compared: n, maxDiff: max, at, from: loan.schedule[0].date, to: loan.schedule[loan.schedule.length - 1].date };
 }
 
 // Сколько процентов было бы без досрочек — для «сэкономлено».
