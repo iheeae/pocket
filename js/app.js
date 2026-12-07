@@ -5,7 +5,7 @@ import { $, $$, esc, toast, download, parseAmount, openSheet, closeSheet } from 
 import { makeXlsx } from './xlsx.js';
 import { barsHTML, applyWidths, columnsSVG, attachTooltip, lineSVG, attachLineTooltip, barsSVG, legendHTML, calendarHTML } from './charts.js';
 
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.3.1';
 const LOCK_AFTER_MS = 5 * 60 * 1000;
 
 // Защита от встраивания в чужие страницы.
@@ -1289,7 +1289,7 @@ function cfgSheet(kind, id, sub, override) {
         <label class="check"><input type="checkbox" name="tiered" data-acc-redraw ${item.tiered ? 'checked' : ''}> Ставка зависит от трат за месяц (ступени)</label>
         ${item.tiered ? tiersHTML(item) : ''}
         <label>Считать проценты с даты<input type="date" name="interest_from" value="${esc(item.interest_from || '')}"></label>
-        <label class="check"><input type="checkbox" name="interest_auto" ${item.interest_auto ? 'checked' : ''}> Записывать проценты сами, без подтверждения</label>
+        <label>Учёт процентов<select name="interest_mode">${[['statement', 'только оценка, факт — из выписки'], ['ask', 'предлагать записать по расчёту'], ['auto', 'записывать по расчёту сами']].map(([k, n]) => `<option value="${k}" ${C.interestMode(item) === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
         <p class="muted small">Ежедневный остаток — процент на остаток каждого дня. Минимальный — на наименьший остаток на начало дня за расчётный период (от прошлой выплаты до дня перед следующей): снял деньги — база уменьшилась на весь период. При ежедневной выплате проценты капитализируются, в учёт пишутся одной суммой за месяц.</p>
       </fieldset>
       ${!isNew ? `<label>Куда падают деньги по умолчанию<select name="default_envelope"><option value="">Нераспределено</option>${envs.map((e) => `<option value="${e.id}" ${item.default_envelope === e.id ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</select></label>` : `<label class="check"><input type="checkbox" name="mk_env" checked> Сразу создать одноимённый конверт-цель</label>`}
@@ -1346,7 +1346,8 @@ async function submitCfg(f) {
     opt('payout', fd.get('accrual') ? fd.get('payout') : undefined);
     opt('payout_day', fd.get('payout') === 'monthly' && fd.get('accrual') ? Math.max(1, Math.min(31, parseInt(fd.get('payout_day'), 10) || 0)) || undefined : undefined);
     opt('interest_from', fd.get('interest_from'));
-    patch.interest_auto = fd.get('interest_auto') ? true : undefined;
+    patch.interest_mode = fd.get('interest_mode') || undefined;
+    patch.interest_auto = undefined;
     const af = readAccForm(f);
     patch.tiered = af.tiered ? true : undefined;
     patch.tiers = af.tiered ? af.tiers : undefined;
@@ -2564,6 +2565,7 @@ function interestLine(a, ic) {
   if (a.accrual === 'min' && ic.current.minBase != null) parts.push(`мин. остаток периода ${fmt(ic.current.minBase)}`);
   parts.push(`≈ +${fmt(ic.perMonth)} в месяц`);
   if (ic.nextPayout) parts.push(`выплата ${a.payout === 'daily' ? 'каждый день' : C.fmtDate(ic.nextPayout)}`);
+  if (C.interestMode(a) === 'statement') parts.push('оценка, факт — из выписки');
   return `<div class="intl">💰 ${parts.join(' · ')}</div>`;
 }
 
@@ -2603,7 +2605,7 @@ function readAccForm(f) {
   const base = S.config.accounts.find((a) => a.id === id) || {};
   const over = { ...base };
   for (const k of ['name', 'kind', 'rate', 'accrual', 'payout', 'payout_day', 'interest_from', 'note', 'icon', 'tier_basis']) if (fd.has(k)) over[k] = fd.get(k);
-  over.interest_auto = !!fd.get('interest_auto');
+  if (fd.has('interest_mode')) over.interest_mode = fd.get('interest_mode');
   over.tiered = !!fd.get('tiered');
   const froms = fd.getAll('tier_from'), rates = fd.getAll('tier_rate');
   if (froms.length) {

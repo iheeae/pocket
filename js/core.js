@@ -921,6 +921,9 @@ export function interestCalc(config, txs, acc, at = today()) {
   };
 }
 
+// Как учитывать проценты: 'statement' — только оценка, факт из выписки; 'ask' — предлагать записать; 'auto' — записывать сами.
+export const interestMode = (acc) => acc.interest_mode || (acc.interest_auto ? 'auto' : 'ask');
+
 // Неучтённые выплаты процентов по всем счетам → готовые операции.
 export function pendingInterest(config, txs, at = today()) {
   const cat = interestCategory(config);
@@ -928,11 +931,12 @@ export function pendingInterest(config, txs, at = today()) {
   const out = [];
   for (const acc of config.accounts) {
     if (acc.archived) continue;
+    if (interestMode(acc) === 'statement') continue;
     const c = interestCalc(config, txs, acc, at);
     if (!c) continue;
     for (const p of c.periods) {
       if (p.recorded || p.amount < 0.01) continue;
-      out.push({ account: acc.id, auto: !!acc.interest_auto, date: p.payout, amount: p.amount, from: p.from, to: p.to });
+      out.push({ account: acc.id, auto: interestMode(acc) === 'auto', date: p.payout, amount: p.amount, from: p.from, to: p.to });
     }
   }
   return out;
