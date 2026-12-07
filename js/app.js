@@ -8,7 +8,7 @@ import * as O from './offline.js';
 import * as Q from './qr.js';
 import { barsHTML, applyWidths, columnsSVG, attachTooltip, lineSVG, attachLineTooltip, barsSVG, legendHTML, calendarHTML } from './charts.js';
 
-const APP_VERSION = '1.13.0';
+const APP_VERSION = '1.13.1';
 const LOCK_AFTER_MS = 5 * 60 * 1000;
 
 // Защита от встраивания в чужие страницы.
@@ -502,10 +502,10 @@ function renderHome() {
     plan: () => planCard(),
     envs: () => {
       const spend = [...x.env.values()].filter((e) => (e.type === 'period' && (!e.archived || nz(e))) || (e.type === 'unalloc' && nz(e)));
-      return spend.length ? `<section class="card"><h3>Можно тратить</h3>${envRows(spend, R, C.envelopeStatus(S.config, tx))}</section>` : '';
+      return spend.length ? `<section class="card"><h3>Сколько можно тратить</h3>${envRows(spend, R, C.envelopeStatus(S.config, tx))}</section>` : '';
     },
     upcoming: () => upcomingCard(),
-    spend: () => `<section class="card"><h3>Траты периода</h3>${barsHTML(C.spendByCategory(S.config, bt, ps, C.today()), fmt)}</section>`,
+    spend: () => `<section class="card"><h3>Траты по категориям</h3>${barsHTML(C.spendByCategory(S.config, bt, ps, C.today()), fmt)}</section>`,
     recent: () => {
       const recent = C.sortTx(tx).reverse().slice(0, 6);
       return `<section class="card"><div class="h3row"><h3>Последние операции</h3><button class="btn link" data-act="nav" data-view="ops">Все</button></div>
@@ -515,9 +515,9 @@ function renderHome() {
       const gs = [...x.env.values()].filter((e) => (e.type === 'goal' || e.type === 'reserve') && e.target && !e.archived);
       return gs.length ? `<section class="card"><div class="h3row"><h3>Цели и подушка</h3><button class="btn link" data-act="nav" data-view="env">Конверты</button></div>${envRows(gs, R, C.envelopeStatus(S.config, tx))}</section>` : '';
     },
-    debts: () => ((S.config.debts || []).length ? peopleCard(tx) : ''),
+    debts: () => ((S.config.debts || []).length ? peopleCard(tx, 'Долги людей') : ''),
     forecast: () => forecastCard(),
-    accounts: () => `<section class="card"><div class="h3row"><h3>Счета</h3><button class="btn link" data-act="nav" data-view="env">Конверты</button></div>
+    accounts: () => `<section class="card"><div class="h3row"><h3>Остатки на счетах</h3><button class="btn link" data-act="nav" data-view="env">Конверты</button></div>
       ${S.config.accounts.filter((a) => !a.archived || R.money[a.id]).map((a) => `<div class="settle"><span>${esc(withIco(a))}</span><b>${fmtA(R.money[a.id] || 0, a.id)}</b></div>`).join('')}</section>`,
   };
 
@@ -536,32 +536,126 @@ function renderHome() {
 
 // ---------- главный экран: блоки ----------
 const HOME_BLOCKS = [
-  ['notice', 'Заметил', true], ['settle', 'Перевести между счетами', true], ['interest', 'Проценты по расчёту', true], ['plan', 'План распределения', true],
-  ['envs', 'Можно тратить', true], ['upcoming', 'Ближайшие платежи', true], ['spend', 'Траты периода', true], ['recent', 'Последние операции', true],
-  ['goals', 'Цели и подушка', false], ['debts', 'Долги людей', false], ['forecast', 'Прогноз денег', false], ['accounts', 'Счета', false],
+  ['notice', 'Подсказки', 'Необычные траты, новые подписки, возможные дубли', true],
+  ['settle', 'Перевести между счетами', 'Когда трата прошла не с того счёта, где лежит её конверт', true],
+  ['interest', 'Проценты по накопительным', 'Сколько набежало по расчёту и что записать', true],
+  ['plan', 'План на доход', 'Как идёт распределение последней зарплаты', true],
+  ['envs', 'Сколько можно тратить', 'Остатки конвертов на текущий период', true],
+  ['upcoming', 'Ближайшие платежи', 'Кредит и регулярные платежи на 2 недели вперёд', true],
+  ['spend', 'Траты по категориям', 'Куда ушли деньги в текущем периоде', true],
+  ['recent', 'Последние операции', '6 последних записей', true],
+  ['goals', 'Цели и подушка', 'Сколько накоплено и когда соберётся', false],
+  ['debts', 'Долги людей', 'Кто кому сколько должен', false],
+  ['forecast', 'Прогноз денег', 'Сколько будет на счетах в ближайшие месяцы', false],
+  ['accounts', 'Остатки на счетах', 'Сколько денег на каждом счёте', false],
 ];
+const HOME_INFO = Object.fromEntries(HOME_BLOCKS.map(([id, name, desc]) => [id, { name, desc }]));
+
 function homeOrder() {
   const saved = S.config.ui?.home || [];
-  const known = new Map(HOME_BLOCKS.map(([id, name, on]) => [id, { id, name, on }]));
-  const out = saved.filter((b) => known.has(b.id)).map((b) => ({ ...known.get(b.id), on: !!b.on }));
+  const known = new Map(HOME_BLOCKS.map(([id, , , on]) => [id, { id, on }]));
+  const out = saved.filter((b) => known.has(b.id)).map((b) => ({ id: b.id, on: !!b.on }));
   for (const [id] of HOME_BLOCKS) if (!out.some((b) => b.id === id)) out.push({ ...known.get(id) });
   return out;
 }
 
 function renderCfgHome() {
-  const list = homeOrder();
-  return `${back}<section class="card"><h3>Главный экран ${H('Какие блоки показывать на обзоре и в каком порядке. «Всего денег» и вопросы по операциям показываются всегда. Настройка общая для всех устройств.')}</h3>
-    ${list.map((b, i) => `<div class="home-row"><label class="check"><input type="checkbox" data-act="home-on" data-id="${b.id}" ${b.on ? 'checked' : ''}> ${esc(b.name)}</label><span class="mv"><button class="icon-btn sm" data-act="home-mv" data-id="${b.id}" data-dir="-1" ${i === 0 ? 'disabled' : ''} aria-label="Выше">${I('up')}</button><button class="icon-btn sm" data-act="home-mv" data-id="${b.id}" data-dir="1" ${i === list.length - 1 ? 'disabled' : ''} aria-label="Ниже">${I('down')}</button></span></div>`).join('')}
-    <div class="toolbar"><button class="btn link" data-act="home-reset">Порядок по умолчанию</button></div>
+  S.homeDraft = homeOrder();
+  return `${back}<section class="card home-cfg">
+    <div class="h3row"><h3>Блоки обзора</h3><span class="muted small" id="home-status"></span></div>
+    <p class="muted small">Плашка об оплате, «Всего денег» и вопросы по операциям всегда наверху. Порядок — перетаскиванием за ⠿.</p>
+    <div id="home-list">${homeListHTML()}</div>
+    <div class="toolbar"><button class="btn link" data-act="home-reset">Вернуть как было</button></div>
   </section>`;
 }
 
-function saveHome(list, msg) {
-  return busy(async () => {
-    await saveConfig((d) => ({ ...d, ui: { ...(d.ui || {}), home: list ? list.map((b) => ({ id: b.id, on: !!b.on })) : undefined } }), `главный экран: ${msg}`);
-    rerender();
-  });
+function homeListHTML() {
+  const on = S.homeDraft.filter((b) => b.on), off = S.homeDraft.filter((b) => !b.on);
+  const row = (b) => `<div class="hb ${b.on ? '' : 'off'}" data-home-id="${b.id}">
+    ${b.on ? `<span class="drag" role="button" tabindex="0" aria-label="Перетащить: ${esc(HOME_INFO[b.id].name)}">⠿</span>` : ''}
+    <span class="hb-t"><b>${esc(HOME_INFO[b.id].name)}</b><span class="muted small">${esc(HOME_INFO[b.id].desc)}</span></span>
+    <button type="button" class="sw ${b.on ? 'on' : ''}" data-act="home-on" data-id="${b.id}" role="switch" aria-checked="${b.on}" aria-label="${b.on ? 'Скрыть' : 'Показать'}"><i></i></button>
+  </div>`;
+  return `<div class="hb-group" data-group="on">${on.map(row).join('') || '<p class="muted small">Все блоки скрыты — на обзоре будет только итог.</p>'}</div>
+    ${off.length ? `<div class="hb-sub">Скрыто</div><div class="hb-group">${off.map(row).join('')}</div>` : ''}`;
 }
+
+// сохранение: изменения видны сразу, в репозиторий уходит одна запись через секунду тишины
+let homeTimer = null, homeSaving = Promise.resolve();
+function homeChanged() {
+  const list = $('#home-list');
+  if (list) list.innerHTML = homeListHTML();
+  const st = $('#home-status');
+  if (st) st.textContent = 'изменено';
+  clearTimeout(homeTimer);
+  homeTimer = setTimeout(() => {
+    const draft = S.homeDraft.map((b) => ({ id: b.id, on: !!b.on }));
+    homeSaving = homeSaving.then(async () => {
+      if ($('#home-status')) $('#home-status').textContent = 'сохраняю…';
+      try {
+        await saveConfig((d) => ({ ...d, ui: { ...(d.ui || {}), home: draft } }), 'главный экран');
+        if ($('#home-status')) $('#home-status').textContent = 'сохранено';
+      } catch (e) {
+        if ($('#home-status')) $('#home-status').textContent = '';
+        fail(e);
+      }
+    });
+  }, 900);
+}
+
+// перетаскивание за ручку: мышь, палец, клавиши ↑↓
+let homeDrag = null;
+document.addEventListener('pointerdown', (e) => {
+  const h = e.target.closest('.home-cfg .drag');
+  if (!h) return;
+  e.preventDefault();
+  const row = h.closest('.hb');
+  homeDrag = { row, group: row.parentElement };
+  row.classList.add('dragging');
+});
+document.addEventListener('pointermove', (e) => {
+  if (!homeDrag) return;
+  e.preventDefault();
+  const { row, group } = homeDrag;
+  // у края экрана — прокрутка
+  const edge = 90;
+  if (e.clientY < edge) window.scrollBy(0, -12);
+  else if (e.clientY > innerHeight - edge - 70) window.scrollBy(0, 12);
+  const rows = [...group.querySelectorAll('.hb')].filter((r) => r !== row);
+  const after = rows.find((r) => {
+    const b = r.getBoundingClientRect();
+    return e.clientY < b.top + b.height / 2;
+  });
+  if (after) {
+    if (after !== row.nextElementSibling) group.insertBefore(row, after);
+  } else if (group.lastElementChild !== row) group.appendChild(row);
+}, { passive: false });
+const endDrag = () => {
+  if (!homeDrag) return;
+  const { row, group } = homeDrag;
+  row.classList.remove('dragging');
+  homeDrag = null;
+  const order = [...group.querySelectorAll('.hb')].map((r) => r.dataset.homeId);
+  const before = S.homeDraft.filter((b) => b.on).map((b) => b.id);
+  if (order.join() === before.join()) return;
+  S.homeDraft = [...order.map((id) => S.homeDraft.find((b) => b.id === id)), ...S.homeDraft.filter((b) => !b.on)];
+  homeChanged();
+};
+document.addEventListener('pointerup', endDrag);
+document.addEventListener('pointercancel', endDrag);
+document.addEventListener('keydown', (e) => {
+  const h = e.target.closest?.('.home-cfg .drag');
+  if (!h || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+  e.preventDefault();
+  const id = h.closest('.hb').dataset.homeId;
+  const on = S.homeDraft.filter((b) => b.on);
+  const i = on.findIndex((b) => b.id === id), j = i + (e.key === 'ArrowUp' ? -1 : 1);
+  if (j < 0 || j >= on.length) return;
+  [on[i], on[j]] = [on[j], on[i]];
+  S.homeDraft = [...on, ...S.homeDraft.filter((b) => !b.on)];
+  homeChanged();
+  $(`.hb[data-home-id="${id}"] .drag`)?.focus();
+});
 
 function renderOps() {
   const x = ix();
@@ -1122,19 +1216,17 @@ function onClick(e) {
     return rerender();
   }
   if (act === 'home-on') {
-    const list = homeOrder();
-    const it = list.find((x) => x.id === b.dataset.id);
-    it.on = b.checked;
-    return saveHome(list, `${it.name} ${it.on ? 'показан' : 'скрыт'}`);
+    const it = S.homeDraft.find((x) => x.id === b.dataset.id);
+    if (!it) return;
+    it.on = !it.on;
+    // включённый блок встаёт в конец показываемых
+    S.homeDraft = [...S.homeDraft.filter((x) => x.on && x !== it), ...(it.on ? [it] : []), ...S.homeDraft.filter((x) => !x.on)];
+    return homeChanged();
   }
-  if (act === 'home-mv') {
-    const list = homeOrder();
-    const i = list.findIndex((x) => x.id === b.dataset.id), j = i + +b.dataset.dir;
-    if (j < 0 || j >= list.length) return;
-    [list[i], list[j]] = [list[j], list[i]];
-    return saveHome(list, `порядок: ${list[j].name}`);
+  if (act === 'home-reset') {
+    S.homeDraft = HOME_BLOCKS.map(([id, , , on]) => ({ id, on }));
+    return homeChanged();
   }
-  if (act === 'home-reset') return saveHome(null, 'по умолчанию');
   if (act === 'reptab') { S.repTab = b.dataset.k; return go('rep'); }
   if (act === 'pv-by') { S.pvBy = b.dataset.k; return rerender(); }
   if (act === 'pv-kind') { S.pvKind = b.dataset.k; return rerender(); }
@@ -2002,11 +2094,11 @@ function renderLoans() {
 }
 
 // ---------- долги людей ----------
-function peopleCard(tx) {
+function peopleCard(tx, title = 'Люди') {
   const ds = C.debtStatus(S.config, C.toBase(S.config, tx, S.rates));
   const list = ds.list.filter((d) => !d.archived || Math.abs(d.balance) >= 0.01);
   return `<section class="card">
-    <h3>Люди ${H('Кто кому сколько должен. Долги не попадают в траты и доходы. «Отдал» — дал в долг или вернул свой, «Получил» — взял в долг или вернули мне.')}</h3>
+    <h3>${title} ${H('Кто кому сколько должен. Долги не попадают в траты и доходы. «Отдал» — дал в долг или вернул свой, «Получил» — взял в долг или вернули мне.')}</h3>
     ${ds.owedToMe || ds.iOwe ? `<div class="tiles two"><div class="tile"><span>Мне должны</span><b class="${ds.owedToMe ? 'pos' : ''}">${fmt(ds.owedToMe)}</b></div><div class="tile"><span>Я должен</span><b class="${ds.iOwe ? 'neg' : ''}">${fmt(ds.iOwe)}</b></div></div>` : ''}
     ${list.map((d) => `<button class="cfg-link" data-act="debt-open" data-id="${esc(d.id)}"><span>${esc(d.name)}</span><span class="${d.balance > 0 ? 'pos' : d.balance < 0 ? 'neg' : 'muted'}">${Math.abs(d.balance) < 0.01 ? 'в расчёте' : d.balance > 0 ? `должен мне ${fmt(d.balance)}` : `я должен ${fmt(-d.balance)}`}</span><span class="chev">›</span></button>`).join('') || '<p class="muted small">Долгов нет.</p>'}
     <div class="toolbar"><button class="btn" data-act="add" data-type="debt">+ Долг</button></div>
@@ -3419,7 +3511,7 @@ function anomalyCard(limit = 3) {
   const list = C.anomalies(S.config, C.toBase(S.config, allTx(), S.rates)).filter((a) => !dis.has(a.id));
   if (!list.length) return '';
   const shown = limit ? list.slice(0, limit) : list;
-  return `<section class="card notice"><h3>Заметил ${H('Что выбивается из обычного: рост категории, крупные траты, новые регулярные платежи, изменение цены подписки, возможные дубли. × — скрыть подсказку.')}</h3>
+  return `<section class="card notice"><h3>Подсказки ${H('Что выбивается из обычного: рост категории, крупные траты, новые регулярные платежи, изменение цены подписки, возможные дубли. × — скрыть подсказку.')}</h3>
     ${shown.map((a) => `<div class="anom k-${a.kind}"><button class="anom-b" data-act="anom" data-kind="${a.kind}" data-tx="${esc(a.tx || '')}" data-cat="${esc(a.cat || '')}"><b>${esc(a.title)}</b><span class="muted small">${esc(a.text)}</span></button><button class="icon-btn sm" data-act="anom-x" data-id="${esc(a.id)}" aria-label="Скрыть">${I('x')}</button></div>`).join('')}
     ${limit && list.length > limit ? `<button class="btn link" data-act="anom-all">Ещё ${list.length - limit}</button>` : ''}
   </section>`;
@@ -3767,7 +3859,7 @@ function interestCard() {
   const x = ix();
   const total = list.reduce((s, p) => s + p.amount, 0);
   return `<section class="card">
-    <div class="h3row"><h3>Проценты по расчёту ${H('Выплаты, которых ещё нет в учёте. Сумма посчитана по остаткам; при разборе выписки заменяется точной цифрой банка.')}</h3><b class="pos">+${fmt(total)}</b></div>
+    <div class="h3row"><h3>Проценты по накопительным ${H('Выплаты, которых ещё нет в учёте. Сумма посчитана по остаткам; при разборе выписки заменяется точной цифрой банка.')}</h3><b class="pos">+${fmt(total)}</b></div>
     ${list.map((p) => `<div class="fc"><span>${esc(withIco(x.acc.get(p.account)))} · ${C.fmtDate(p.date)}</span><b>+${fmt(p.amount)}</b></div>`).join('')}
     <div class="toolbar"><button class="btn primary small" data-act="int-rec">Записать</button></div>
   </section>`;

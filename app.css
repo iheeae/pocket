@@ -669,3 +669,23 @@ select.dd-native { position: absolute; inset: 0; width: 100%; height: 100%; opac
 .due-b a.btn { text-decoration: none; }
 #nav button.due-dot .ni { position: relative; }
 #nav button.due-dot .ni::after { content: ''; position: absolute; top: -1px; right: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--neg); box-shadow: 0 0 0 2px var(--surface); }
+
+/* ================= Настройка главного экрана ================= */
+.home-cfg > p { margin: 0 0 8px; }
+#home-status { min-height: 1em; }
+.hb { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); background: var(--surface); }
+.hb-group > .hb:first-child { border-top: 0; }
+.hb.off .hb-t b { color: var(--text-2); font-weight: 500; }
+.hb-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.hb-t b { font-size: 15px; font-weight: 600; }
+.hb-t .small { line-height: 1.3; }
+.hb-sub { margin: 14px 0 2px; font-size: 12px; font-weight: 600; color: var(--text-2); letter-spacing: .03em; text-transform: uppercase; }
+.drag { flex: none; width: 28px; height: 36px; display: grid; place-items: center; font-size: 20px; color: var(--text-2); cursor: grab; touch-action: none; user-select: none; border-radius: 8px; }
+.drag:hover, .drag:focus-visible { background: var(--surface-2); color: var(--text); outline: none; }
+.hb.dragging { position: relative; z-index: 2; border-radius: 12px; box-shadow: 0 8px 24px rgb(0 0 0 / .35), 0 0 0 1px var(--accent); padding-left: 6px; padding-right: 6px; }
+.hb.dragging .drag { cursor: grabbing; color: var(--accent); }
+body:has(.hb.dragging) { user-select: none; cursor: grabbing; }
+.sw { flex: none; width: 46px; height: 28px; border-radius: 99px; border: 0; padding: 3px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); cursor: pointer; transition: background-color .18s ease; }
+.sw i { display: block; width: 22px; height: 22px; border-radius: 50%; background: var(--text-2); transition: transform .18s ease, background-color .18s ease; }
+.sw.on { background: var(--accent); box-shadow: none; }
+.sw.on i { transform: translateX(18px); background: #fff; }
