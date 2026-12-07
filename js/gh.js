@@ -104,6 +104,12 @@ export class Repo {
     return this.req('PUT', `/contents/${encodePath(path)}`, { message, branch: this.branch, content: b64encode(text), ...(sha ? { sha } : {}) });
   }
 
+  async deleteFile(path, message) {
+    const cur = await this.req('GET', `/contents/${encodePath(path)}?ref=${encodeURIComponent(this.branch)}`);
+    if (!cur) return null;
+    return this.req('DELETE', `/contents/${encodePath(path)}`, { message, branch: this.branch, sha: cur.sha });
+  }
+
   async exists(path) {
     return !!(await this.req('GET', `/contents/${encodePath(path)}?ref=${encodeURIComponent(this.branch)}`));
   }

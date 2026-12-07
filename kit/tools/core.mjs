@@ -782,6 +782,8 @@ export function forecast(config, txs, n = 3, at = today()) {
     basis = `${full.length} ${full.length === 1 ? 'полный месяц' : 'полных месяца'}`;
   } else {
     const days = Math.max(1, daysBetween(start > at ? at : start, at).length);
+    // меньше двух недель учёта — экстраполяция бессмысленна (один доход превратится в «150 тысяч в месяц»)
+    if (days < 14) return { rows: [], basis: `${days} дн. учёта`, income: 0, expense: 0, interest: 0, insufficient: true, daysLeft: 14 - days };
     const t = totals(txs.filter((x) => !x.prepay), start, at);
     inc = (t.income / days) * 30.4;
     exp = (t.expense / days) * 30.4;
@@ -1123,7 +1125,7 @@ export function turnover(config, txs, from, to) {
   const startBal = (id) => (op && from <= op ? config.opening.balances?.[id] || 0 : before.money[id] || 0);
   return config.accounts
     .map((a) => ({ id: a.id, name: a.name, cur: a.currency || baseCur(config), open: round2(startBal(a.id)), in: inn[a.id] || 0, out: out[a.id] || 0, close: round2(after.money[a.id] || 0) }))
-    .filter((r) => !config.accounts.find((a) => a.id === r.id).archived || r.open || r.in || r.out || r.close);
+    .filter((r) => r.open || r.in || r.out || r.close); // пустые счета не показываем
 }
 
 // Сводная таблица: строки — категории/конверты/счета/теги, столбцы — месяцы.
@@ -1243,6 +1245,7 @@ export function calendarEvents(config, txs, from, to, at = today(), plans = []) 
 // opts: { incomeDelta, expenseDelta, oneTime: [{date, amount}] (+ приход, − расход), loanId, loanExtra, goal: {amount, date} }
 export function whatIf(config, txs, opts = {}, n = 12, at = today()) {
   const f = forecast(config, txs, n, at);
+  if (f.insufficient) return { insufficient: true, daysLeft: f.daysLeft };
   const loans = (config.loans || []).filter((l) => !l.archived);
   const loanInfo = loans.map((l) => {
     const base = loanCalc(config, l, txs);

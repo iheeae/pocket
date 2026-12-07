@@ -8,7 +8,7 @@ import * as O from './offline.js';
 import * as Q from './qr.js';
 import { barsHTML, applyWidths, columnsSVG, attachTooltip, lineSVG, attachLineTooltip, barsSVG, legendHTML, calendarHTML } from './charts.js';
 
-const APP_VERSION = '1.11.1';
+const APP_VERSION = '1.11.3';
 const LOCK_AFTER_MS = 5 * 60 * 1000;
 
 // Защита от встраивания в чужие страницы.
@@ -2055,7 +2055,7 @@ function renderLoan() {
   </section>
   <div class="tiles">
     <div class="tile"><span>Переплата впереди</span><b class="neg">${fmt(c.interestFuture)}</b></div>
-    <div class="tile"><span>Уже уплачено %</span><b>${fmt(c.factInterest)}</b></div>
+    <div class="tile"><span>Уплачено процентов</span><b>${fmt(c.factInterest)}</b></div>
     <div class="tile"><span>Сэкономлено досрочками</span><b class="pos">${fmt(Math.max(0, sv.saved))}</b></div>
   </div>
   ${sv.monthsSaved > 0 ? `<p class="muted small center">Досрочки сократили срок на ${sv.monthsSaved} мес.</p>` : ''}
@@ -2559,7 +2559,8 @@ function planCard() {
 }
 
 function forecastCard() {
-  const f = C.forecast(S.config, allTx(), 3);
+  const f = C.forecast(S.config, C.toBase(S.config, allTx(), S.rates), 3);
+  if (f.insufficient) return `<section class="card"><h3>Прогноз денег</h3><p class="muted small">Появится через ${f.daysLeft} ${plural(f.daysLeft, 'день', 'дня', 'дней')} учёта — пока данных слишком мало.</p></section>`;
   return `<section class="card"><h3>Прогноз денег ${H(`По средним (${f.basis}): +${fmt(f.income)} / −${fmt(f.expense)} в месяц${f.interest ? `, в т. ч. проценты ≈ ${fmt(f.interest)}` : ''}.`)}</h3>
     ${f.rows.map((r) => `<div class="fc"><span>конец ${M_GEN[+r.month.slice(5) - 1]}</span><b class="${r.balance < 0 ? 'neg' : ''}">${fmt(r.balance)}</b></div>`).join('')}
   </section>`;
@@ -2631,6 +2632,7 @@ function renderPlan() {
     </div>`).join('') || '<p class="muted small">Пунктов нет.</p>'}
     <div class="toolbar"><button class="btn" data-act="plan-add">+ Пункт</button></div>
   </section>
+  <div class="toolbar"><button class="btn danger" data-act="plan-remove">Удалить план</button>${items.some((i) => i.done && i.tx) ? H('Записанные по плану операции останутся в учёте — их можно удалить отдельно в «Операциях».') : ''}</div>
   `;
 }
 
@@ -2676,6 +2678,16 @@ function planAction(act, b) {
   }
   if (act === 'plan-add') return planItemSheet();
   const d = S.planDate;
+  if (act === 'plan-remove') {
+    if (!confirmDel(b)) return;
+    return busy(async () => {
+      await S.repo.deleteFile(`plans/${d}.json`, `app: план ${d} удалён`);
+      delete S.plans[d];
+      saveCacheSoon();
+      toast('План удалён');
+      go('plans');
+    });
+  }
   const item = S.plans[d]?.data.items.find((x) => x.id === b.dataset.id);
   if (act === 'plan-del') {
     if (!confirmDel(b)) return;
@@ -3299,6 +3311,11 @@ function mountWhatIf() {
     const o = readWhatIf();
     if (!o) return;
     const r = C.whatIf(S.config, C.toBase(S.config, allTx(), S.rates), o, o.months);
+    if (r.insufficient) {
+      $('#wi-line').innerHTML = `<p class="muted small">Сценарии появятся через ${r.daysLeft} ${plural(r.daysLeft, 'день', 'дня', 'дней')} учёта — прогнозу нужны хотя бы две недели данных.</p>`;
+      $('#wi-res').innerHTML = '';
+      return;
+    }
     const pt = (rows) => rows.map((x) => ({ x: `${x.month}-15`, y: x.balance }));
     const series = [{ name: 'как сейчас', cls: 's1', points: pt(r.base), dashed: true }, { name: 'сценарий', cls: 's2', points: pt(r.scen) }];
     const box = $('#wi-line');
