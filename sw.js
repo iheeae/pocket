@@ -1,5 +1,5 @@
 // Кэширует только оболочку приложения. Запросы к api.github.com не трогает и не кэширует.
-const CACHE = 'pocket-v1.1.0';
+const CACHE = 'pocket-v1.1.1';
 const SHELL = [
   './',
   './index.html',
@@ -31,7 +31,8 @@ self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET' || url.origin !== self.location.origin) return;
   // сеть в приоритете, кэш — если офлайн
   e.respondWith(
-    fetch(e.request)
+    // no-cache: всегда сверяемся с сервером, чтобы обновления не залипали в HTTP-кэше
+    fetch(e.request, { cache: 'no-cache' })
       .then((res) => {
         const copy = res.clone();
         if (res.ok) caches.open(CACHE).then((c) => c.put(e.request, copy));

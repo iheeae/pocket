@@ -5,7 +5,7 @@ import { $, $$, esc, toast, download, parseAmount, openSheet, closeSheet } from 
 import { makeXlsx } from './xlsx.js';
 import { barsHTML, applyWidths, columnsSVG, attachTooltip, lineSVG, attachLineTooltip, barsSVG, legendHTML, calendarHTML } from './charts.js';
 
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.1.1';
 const LOCK_AFTER_MS = 5 * 60 * 1000;
 
 // Защита от встраивания в чужие страницы.
@@ -189,7 +189,7 @@ function rerender() {
 
 // «Набегающие» суммы: <span data-count="1234.5">
 function countUp(root) {
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches || S._noAnim) return;
+  if (!motionOn() || S._noAnim) return;
   root.querySelectorAll('[data-count]').forEach((el) => {
     const to = +el.dataset.count;
     if (!Number.isFinite(to) || Math.abs(to) < 10) return;
@@ -449,6 +449,9 @@ function renderSettings() {
   <section class="card">
     <h3>Тема</h3>
     <div class="chips">${[['auto', 'Как в системе'], ['dark', 'Тёмная'], ['light', 'Светлая']].map(([k, n]) => `<button class="chip ${th === k ? 'on' : ''}" data-act="theme" data-k="${k}">${n}</button>`).join('')}</div>
+    <h3>Анимации</h3>
+    <div class="chips">${[['auto', 'Как в системе'], ['on', 'Всегда'], ['off', 'Выключены']].map(([k, n]) => `<button class="chip ${(localStorage.getItem('pocket.motion') || 'auto') === k ? 'on' : ''}" data-act="motion" data-k="${k}">${n}</button>`).join('')}</div>
+    ${matchMedia('(prefers-reduced-motion: reduce)').matches ? '<p class="muted small">Система просит уменьшить движение, поэтому «Как в системе» = без анимаций. Выбери «Всегда», чтобы включить.</p>' : ''}
   </section>
   <section class="card">
     <h3>Безопасность</h3>
@@ -798,6 +801,11 @@ function onClick(e) {
     case 'print':
       window.print();
       break;
+    case 'motion':
+      localStorage.setItem('pocket.motion', b.dataset.k);
+      applyTheme();
+      go(S.view);
+      break;
     case 'theme':
       localStorage.setItem('pocket.theme', b.dataset.k);
       applyTheme();
@@ -1069,6 +1077,16 @@ function applyTheme() {
   const th = localStorage.getItem('pocket.theme') || 'auto';
   if (th === 'auto') document.documentElement.removeAttribute('data-theme');
   else document.documentElement.dataset.theme = th;
+  const mo = localStorage.getItem('pocket.motion') || 'auto';
+  if (mo === 'auto') document.documentElement.removeAttribute('data-motion');
+  else document.documentElement.dataset.motion = mo;
+}
+
+function motionOn() {
+  const mo = localStorage.getItem('pocket.motion') || 'auto';
+  if (mo === 'on') return true;
+  if (mo === 'off') return false;
+  return !matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
 function plural(n, one, few, many) {

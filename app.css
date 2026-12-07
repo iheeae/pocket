@@ -432,6 +432,13 @@ details > *:not(summary) { animation: fadeUp .25s var(--ease-out) both; }
 .skel i:first-child { height: 70px; width: 60%; }
 .skel i:nth-child(3) { height: 160px; }
 
+/* Анимации: «как в системе» (по умолчанию), «всегда» (data-motion=on), «выключены» (data-motion=off) */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: .001ms !important; animation-delay: 0ms !important; transition-duration: .001ms !important; }
+  :root:not([data-motion="on"]) *, :root:not([data-motion="on"]) *::before, :root:not([data-motion="on"]) *::after { animation-duration: .001ms !important; animation-delay: 0ms !important; transition-duration: .001ms !important; }
+}
+:root[data-motion="off"] *, :root[data-motion="off"] *::before, :root[data-motion="off"] *::after { animation-duration: .001ms !important; animation-delay: 0ms !important; transition-duration: .001ms !important; }
+/* широкий экран: шапка и нижняя панель по ширине контента */
+@media (min-width: 760px) {
+  .top { padding-left: calc(50% - 360px + 12px); padding-right: calc(50% - 360px + 12px); }
+  #nav { padding-left: calc(50% - 360px); padding-right: calc(50% - 360px); }
 }
