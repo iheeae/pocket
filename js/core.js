@@ -88,8 +88,13 @@ export function defaultEnvelope(config, accId) {
   return a?.default_envelope || unallocId(accId);
 }
 
+// конверт заказа: деньги заказа живут в своём конверте до его завершения
+const projectEnv = (config, tx) => (tx.project ? (config.projects || []).find((p) => p.id === tx.project)?.envelope : null);
+
 export function envelopeForExpense(config, tx) {
   if (tx.envelope) return tx.envelope;
+  const pe = projectEnv(config, tx);
+  if (pe) return pe;
   const c = config.categories.find((x) => x.id === tx.category);
   return c?.envelope || defaultEnvelope(config, tx.account);
 }
@@ -116,7 +121,7 @@ export function compute(config, txs, { until, rates } = {}) {
     switch (t.type) {
       case 'income':
         addM(t.account, a);
-        addB(t.envelope || defaultEnvelope(config, t.account), a);
+        addB(t.envelope || projectEnv(config, t) || defaultEnvelope(config, t.account), a);
         break;
       case 'expense':
         addM(t.account, -a);
@@ -323,6 +328,8 @@ export function validate(config, txs) {
     if (t.type === 'transfer' && !ix.acc.has(t.to)) errs.push(`${where}: неизвестный счёт-получатель ${t.to}`);
     if (t.type === 'transfer' && t.to_amount !== undefined && !(typeof t.to_amount === 'number' && t.to_amount > 0)) errs.push(`${where}: to_amount должен быть > 0`);
     if (t.type === 'debt' && !(config.debts || []).some((d) => d.id === t.debt)) errs.push(`${where}: неизвестный долг ${t.debt}`);
+    if (t.project !== undefined && !(config.projects || []).some((p) => p.id === t.project)) errs.push(`${where}: неизвестный заказ ${t.project}`);
+    if (t.project !== undefined && t.type !== 'income' && t.type !== 'expense') errs.push(`${where}: заказ можно указать только у дохода или расхода`);
     if (t.type === 'debt' && !['give', 'take'].includes(t.dir)) errs.push(`${where}: dir только give или take`);
     if (t.rate !== undefined && !(typeof t.rate === 'number' && t.rate > 0)) errs.push(`${where}: курс должен быть > 0`);
     if (t.type === 'alloc' && (!ix.env.has(t.envelope) || !ix.env.has(t.to_envelope))) errs.push(`${where}: неизвестный конверт`);
@@ -332,6 +339,56 @@ export function validate(config, txs) {
   for (const c of config.categories) if (c.envelope && !ix.env.has(c.envelope)) errs.push(`категория ${c.id}: неизвестный конверт ${c.envelope}`);
   for (const e of config.envelopes) if (!ix.acc.has(e.account)) errs.push(`конверт ${e.id}: неизвестный счёт ${e.account}`);
   return errs;
+}
+
+// ---------- заказы ----------
+// config.projects: [{ id, name, client?, price?, envelope, account, category, status: 'active'|'done', done? }]
+// Оплаты заказчика (income) и траты на заказ (expense) с полем project идут через конверт заказа.
+export function projectStatus(config, txs) {
+  const R = compute(config, txs);
+  return (config.projects || []).map((p) => {
+    let received = 0, spent = 0;
+    const ops = [];
+    for (const t of txs) {
+      if (t.project !== p.id) continue;
+      if (t.type === 'income') received += t.amount;
+      else if (t.type === 'expense') spent += t.amount;
+      else continue;
+      ops.push(t);
+    }
+    received = round2(received);
+    spent = round2(spent);
+    return { ...p, received, spent, profit: round2(received - spent), balance: R.budget[p.envelope] || 0, owed: p.price ? round2(Math.max(0, p.price - received)) : null, ops: sortTx(ops) };
+  });
+}
+
+// Для отчётов: деньги незавершённого заказа ещё не твои — не считаются;
+// у завершённого вместо всех его операций — одна сумма прибыли (или убытка) датой завершения.
+export function recognizeProjects(config, txs) {
+  const P = new Map((config.projects || []).map((p) => [p.id, p]));
+  if (!P.size) return txs;
+  const out = [];
+  const agg = new Map();
+  for (const t of txs) {
+    const p = t.project && P.get(t.project);
+    if (!p || (t.type !== 'income' && t.type !== 'expense')) {
+      out.push(t);
+      continue;
+    }
+    if (p.status !== 'done') continue;
+    const a = agg.get(p.id) || { inc: 0, exp: 0 };
+    if (t.type === 'income') a.inc += t.amount;
+    else a.exp += t.amount;
+    agg.set(p.id, a);
+  }
+  for (const [id, a] of agg) {
+    const p = P.get(id);
+    const profit = round2(a.inc - a.exp);
+    if (!profit || !p.done) continue;
+    const outCat = config.categories.find((c) => c.kind === 'out' && /операц/i.test(c.name))?.id || config.categories.find((c) => c.kind === 'out')?.id;
+    out.push({ id: `project-${id}`, date: p.done, type: profit > 0 ? 'income' : 'expense', amount: Math.abs(profit), account: p.account, category: profit > 0 ? p.category : outCat, note: `заказ «${p.name}»`, src: 'project', virtual: true });
+  }
+  return out;
 }
 
 // ---------- долги людей ----------

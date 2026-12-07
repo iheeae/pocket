@@ -705,3 +705,13 @@ body:has(.hb.dragging) { user-select: none; cursor: grabbing; }
 @media (min-width: 760px) { .busya-corner { left: max(14px, calc(50% - 348px - 90px)); bottom: 110px; } }
 .busya-run { position: fixed; z-index: 45; bottom: calc(var(--nav-h, 64px) + 18px + var(--safe-b, 0px)); left: 0; width: 70px; pointer-events: none; animation: busyaRun 2.6s linear forwards; }
 @keyframes busyaRun { from { transform: translateX(-90px); } to { transform: translateX(calc(100vw + 20px)); } }
+
+/* ================= Заказы ================= */
+.prj { display: block; width: 100%; text-align: left; padding: 10px 0; border: 0; border-top: 1px solid var(--line); background: none; color: inherit; cursor: pointer; font: inherit; }
+.prj:first-of-type { border-top: 0; }
+.prj-h { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 6px; }
+.prj-h b { font-size: 15px; }
+.prj .prog { margin-bottom: 6px; }
+.prj-g { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: var(--text-2); }
+.prj-g b { color: var(--text); font-weight: 600; }
+.prj-g b.pos { color: var(--pos); }

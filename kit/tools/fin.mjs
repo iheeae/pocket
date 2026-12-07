@@ -10,7 +10,7 @@ import * as C from './core.mjs';
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const TX_DIR = path.join(ROOT, 'data/tx');
-const ALLOWED = new Set(['id', 'date', 'type', 'amount', 'delta', 'account', 'to', 'category', 'envelope', 'to_envelope', 'budget', 'note', 'src', 'ts', 'q', 'a', 'a_ts', 'ext', 'loan', 'prepay', 'tags', 'group', 'debt', 'dir', 'rate', 'to_amount']);
+const ALLOWED = new Set(['id', 'date', 'type', 'amount', 'delta', 'account', 'to', 'category', 'envelope', 'to_envelope', 'budget', 'note', 'src', 'ts', 'q', 'a', 'a_ts', 'ext', 'loan', 'prepay', 'tags', 'group', 'debt', 'dir', 'rate', 'to_amount', 'project']);
 const DOT_TYPES = new Set(['expense', 'income', 'transfer', 'debt']);
 // внешние ассистенты голосового ввода: «dot» (у владельца этого каркаса) и общий «agent»
 const AGENT_SRC = new Set(['dot', 'agent']);

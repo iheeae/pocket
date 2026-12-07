@@ -9,7 +9,7 @@ import * as Q from './qr.js';
 import * as B from './mascot.js';
 import { barsHTML, applyWidths, columnsSVG, attachTooltip, lineSVG, attachLineTooltip, barsSVG, legendHTML, calendarHTML } from './charts.js';
 
-const APP_VERSION = '1.14.1';
+const APP_VERSION = '1.15.0';
 const LOCK_AFTER_MS = 5 * 60 * 1000;
 
 // Защита от встраивания в чужие страницы.
@@ -443,6 +443,10 @@ function txAmount(t) {
   return `<span class="amt neutral">${f(t.amount)}</span>`;
 }
 
+// откуда запись: вручную в приложении — без пометки, остальное подписываем
+const SRC_NAMES = { claude: 'внесено ассистентом', assistant: 'внесено ассистентом', dot: 'голосовой ввод', agent: 'голосовой ввод', statement: 'из выписки', auto: 'расчёт процентов', plan: 'по плану', project: 'заказ', app: 'вручную' };
+const srcName = (s) => SRC_NAMES[s] || s;
+
 const KIND_ICON = { expense: I('out'), income: I('in'), transfer: I('transfer'), alloc: I('alloc'), adjust: I('adjust'), debt: I('debt') };
 
 function txRow(t, { date = false } = {}) {
@@ -453,7 +457,7 @@ function txRow(t, { date = false } = {}) {
     .join(' · ') + (t.tags?.length ? ` <span class="tags">${t.tags.map((g) => '#' + esc(g)).join(' ')}</span>` : '');
   const selm = S.selMode && S.view === 'ops';
   const q = t.q && !t.a ? '<span class="badge warn" title="Есть вопрос">?</span>' : '';
-  const src = t.src && t.src !== 'app' ? `<span class="src">${esc({ claude: 'внесено ассистентом', assistant: 'внесено ассистентом', dot: 'голосовой ввод', agent: 'голосовой ввод', statement: 'из выписки', auto: 'расчёт', plan: 'по плану' }[t.src] || t.src)}</span>` : '';
+  const src = t.src && t.src !== 'app' ? `<span class="src">${esc(srcName(t.src))}</span>` : '';
   const ci = (t.type === 'expense' || t.type === 'income') && ico(x.cat.get(t.category));
   return `<button class="tx ${selm && S.sel.has(t.id) ? 'sel' : ''}" data-act="${selm ? 'sel' : 'edit'}" data-id="${esc(t.id)}">
     <span class="tick" aria-hidden="true">${selm && S.sel.has(t.id) ? I('check') : ''}</span>
@@ -490,8 +494,10 @@ function renderHome() {
   const R = C.compute(S.config, tx, { rates: S.rates });
   const x = ix();
   const ps = C.periodStart(S.config, tx);
-  const t = C.totals(bt, ps, C.today());
+  const rt = C.recognizeProjects(S.config, bt);
+  const t = C.totals(rt, ps, C.today());
   const ds = C.debtStatus(S.config, bt);
+  const owedBy = C.projectStatus(S.config, tx).filter((p) => p.status !== 'done').reduce((s, p) => s + (p.owed || 0), 0);
   const qs = tx.filter((t) => t.q && !t.a);
   const nz = (e) => Math.abs(R.budget[e.id] || 0) >= 1;
 
@@ -508,7 +514,7 @@ function renderHome() {
       return spend.length ? `<section class="card"><h3>Сколько можно тратить</h3>${envRows(spend, R, C.envelopeStatus(S.config, tx))}</section>` : '';
     },
     upcoming: () => upcomingCard(),
-    spend: () => `<section class="card"><h3>Траты по категориям</h3>${barsHTML(C.spendByCategory(S.config, bt, ps, C.today()), fmt)}</section>`,
+    spend: () => `<section class="card"><h3>Траты по категориям</h3>${barsHTML(C.spendByCategory(S.config, rt, ps, C.today()), fmt)}</section>`,
     recent: () => {
       const recent = C.sortTx(tx).reverse().slice(0, 6);
       return `<section class="card"><div class="h3row"><h3>Последние операции</h3><button class="btn link" data-act="nav" data-view="ops">Все</button></div>
@@ -530,7 +536,7 @@ function renderHome() {
     <div class="label">Всего денег</div>
     <div class="big"><span data-count="${R.total}">${fmt(R.total)}</span></div>
     <div class="sub">Период с ${C.fmtDate(ps)}: потрачено <b>${fmt(t.expense)}</b>${t.income ? ` · пришло <b>${fmt(t.income)}</b>` : ''}</div>
-    ${ds.owedToMe || ds.iOwe ? `<button class="sub link-sub" data-act="nav" data-view="loans">${ds.owedToMe ? `мне должны <b>${fmt(ds.owedToMe)}</b>` : ''}${ds.owedToMe && ds.iOwe ? ' · ' : ''}${ds.iOwe ? `я должен <b>${fmt(ds.iOwe)}</b>` : ''}</button>` : ''}
+    ${ds.owedToMe || ds.iOwe || owedBy ? `<button class="sub link-sub" data-act="nav" data-view="loans">${[ds.owedToMe ? `мне должны <b>${fmt(ds.owedToMe)}</b>` : '', owedBy ? `по заказам ждать <b>${fmt(owedBy)}</b>` : '', ds.iOwe ? `я должен <b>${fmt(ds.iOwe)}</b>` : ''].filter(Boolean).join(' · ')}</button>` : ''}
   </section>
   ${qs.length ? `<button class="card alert" data-act="nav" data-view="q"><span class="badge warn">?</span> Есть вопросы по операциям: <b>${qs.length}</b></button>` : ''}
   ${homeOrder().filter((b) => b.on).map((b) => block[b.id]?.() || '').join('')}
@@ -677,7 +683,7 @@ function renderOps() {
   if (f.envelope) active.push(`Конверт: ${x.env.get(f.envelope)?.name || f.envelope}`);
   if (f.account) active.push(`Счёт: ${x.acc.get(f.account)?.name || f.account}`);
   if (f.from || f.to) active.push(`${f.from ? C.fmtDate(f.from) : '…'} — ${f.to ? C.fmtDate(f.to) : '…'}`);
-  if (f.src) active.push(`Источник: ${f.src}`);
+  if (f.src) active.push(`Источник: ${{ agent: 'голосовой ввод', assistant: 'ассистент' }[f.src] || srcName(f.src)}`);
   if (f.tag) active.push(`#${f.tag}`);
   if (f.min || f.max) active.push(`Сумма ${f.min || 0}–${f.max || '∞'}`);
   if (f.q) active.push(`«${f.q}»`);
@@ -863,7 +869,11 @@ function drawSheet() {
       <label>Кредит<select name="loan">${activeLoans().map((l) => `<option value="${l.id}" ${t.loan === l.id ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label>
       <label>Платёж<select name="prepay"><option value="">по графику</option><option value="term" ${t.prepay === 'term' ? 'selected' : ''}>досрочно: срок</option><option value="payment" ${t.prepay === 'payment' ? 'selected' : ''}>досрочно: платёж</option></select></label>
     </div>` : ''}
-    <label>Счёт<select name="account" ${C.isMulti(S.config) ? 'data-redraw' : ''}>${accOptions(t.account)}</select></label>`;
+    <label>Счёт<select name="account" ${C.isMulti(S.config) ? 'data-redraw' : ''}>${accOptions(t.account)}</select></label>
+    ${(() => {
+      const ps = (S.config.projects || []).filter((p) => p.status !== 'done' || p.id === t.project);
+      return ps.length ? `<label><span class="lt">Заказ ${H('Оплата заказчика или трата на заказ: деньги идут через конверт заказа и не попадают в отчёты, пока заказ не завершён.')}</span><select name="project"><option value="">— не по заказу —</option>${ps.map((p) => `<option value="${p.id}" ${t.project === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>` : '';
+    })()}`;
   } else if (t.type === 'transfer') {
     const from = t.account || defAcc();
     const to = t.to && t.to !== from ? t.to : S.config.accounts.find((a) => a.id !== from && !a.archived).id;
@@ -932,7 +942,7 @@ function drawSheet() {
     ${t.type !== 'alloc' && !isAdjust ? `<label>Теги<input name="tags" value="${esc((t.tags || []).map((g) => '#' + g).join(' '))}" placeholder="#отпуск2027 #подарок"></label>` : ''}
     ${!orig && (t.type === 'expense' || t.type === 'income') ? `<div class="toolbar">${t.type === 'expense' && !t.split ? '<button type="button" class="btn small" data-act="split-on">Разделить на категории</button>' : ''}<button type="button" class="btn small" data-act="tpl-save">☆ В шаблоны</button></div>` : ''}
     ${t.q ? `<div class="qbox"><p><b>Вопрос:</b> ${esc(t.q)}</p><label>Ответ<textarea name="a" rows="2">${esc(t.a || '')}</textarea></label></div>` : ''}
-    ${orig?.src && orig.src !== 'app' ? `<p class="muted small">Источник: ${esc(orig.src)}</p>` : ''}
+    ${orig?.src && orig.src !== 'app' ? `<p class="muted small">Источник: ${esc(srcName(orig.src))}${orig.ts ? `, ${new Date(orig.ts).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : ''}</p>` : ''}
     <div class="sheet-actions">
       ${orig ? '<button type="button" class="btn danger" data-act="del">Удалить</button>' : ''}
       <button class="btn primary grow" type="submit">${orig ? 'Сохранить' : 'Добавить'}</button>
@@ -1009,7 +1019,7 @@ function readSheet() {
   if (t.type === 'adjust') t.delta = amt;
   else t.amount = amt === undefined || Number.isNaN(amt) ? (raw ? NaN : undefined) : Math.abs(amt);
   t._raw = raw;
-  for (const k of ['account', 'to', 'envelope', 'to_envelope', 'category', 'loan', 'prepay', 'debt', 'debt_new']) {
+  for (const k of ['account', 'to', 'envelope', 'to_envelope', 'category', 'loan', 'prepay', 'debt', 'debt_new', 'project']) {
     if (fd.has(k)) t[k] = fd.get(k) || undefined;
   }
   if (t.type === 'debt') t.dir ||= 'give';
@@ -1042,8 +1052,8 @@ function readSheet() {
 
 function cleanTx(t) {
   const keep = {
-    expense: ['account', 'category', 'envelope', 'loan', 'prepay', 'tags', 'group'],
-    income: ['account', 'category', 'envelope', 'tags'],
+    expense: ['account', 'category', 'envelope', 'loan', 'prepay', 'tags', 'group', 'project'],
+    income: ['account', 'category', 'envelope', 'tags', 'project'],
     transfer: ['account', 'to', 'envelope', 'to_envelope', 'budget', 'tags'],
     alloc: ['envelope', 'to_envelope'],
     adjust: ['account', 'delta', 'envelope'],
@@ -1195,6 +1205,26 @@ function onClick(e) {
   if (act.startsWith('cfg-')) return cfgAction(act, b);
   if (act === 'loan' || act.startsWith('loan-')) return loanAction(act, b);
   if (act === 'debt-open') return debtSheet(b.dataset.id);
+  if (act === 'prj-new') return prjSheet(null);
+  if (act === 'prj-open') return prjSheet(b.dataset.id);
+  if (act === 'prj-op') {
+    const p = (S.config.projects || []).find((x) => x.id === b.dataset.id);
+    const outCat = S.config.categories.find((c) => c.kind === 'out' && /операц/i.test(c.name) && !c.archived)?.id;
+    return txSheet(null, b.dataset.k === 'income' ? { type: 'income', project: p.id, account: p.account, category: p.category } : { type: 'expense', project: p.id, account: p.account, category: outCat });
+  }
+  if (act === 'prj-done') {
+    if (!confirmDel(b)) return;
+    return prjDone(b.dataset.id);
+  }
+  if (act === 'prj-reopen') {
+    return busy(async () => {
+      const p = S.config.projects.find((x) => x.id === b.dataset.id);
+      await saveConfig((d) => ({ ...d, projects: d.projects.map((x) => (x.id === p.id ? { ...x, status: 'active', done: undefined } : x)), envelopes: d.envelopes.map((e) => (e.id === p.envelope ? { ...e, archived: undefined } : e)) }), `заказ «${p.name}» снова в работе`);
+      closeSheet();
+      rerender();
+      toast('Заказ снова в работе. Остаток, перенесённый при завершении, верни в конверт заказа через «Распределить», если нужно.');
+    });
+  }
   if (act === 'busya') {
     B.setEnabled(b.dataset.k === 'on');
     if (b.dataset.k === 'on') setTimeout(() => B.react('hello'), 100);
@@ -1516,6 +1546,7 @@ async function onSubmit(e) {
 
   if (kind === 'paste') return pasteSubmit(f, fd);
   if (kind === 'sched') return schedSubmit(f, fd);
+  if (kind === 'prj') return prjSubmit(f, fd);
   if (kind === 'rep-save') {
     const name = (fd.get('name') || '').trim();
     if (!name) return;
@@ -1744,7 +1775,7 @@ function plural(n, one, few, many) {
 
 // ================= Справочники: редактирование config =================
 
-const TYPE_NAMES = { period: 'на период', fixed: 'обязательные', reserve: 'подушка', goal: 'цель' };
+const TYPE_NAMES = { period: 'на период', fixed: 'обязательные', reserve: 'подушка', goal: 'цель', project: 'заказ' };
 const KIND_NAMES = { card: 'карта', savings: 'накопительный', cash: 'наличные', other: 'другое' };
 const ACCRUAL_NAMES = { '': 'нет', daily: 'на ежедневный остаток', min: 'на минимальный остаток' };
 
@@ -2101,8 +2132,97 @@ function renderLoans() {
     </button>`;
   }).join('') || empty('Кредитов нет.', 'idle')}
   <div class="toolbar"><button class="btn" data-act="loan-new">+ Добавить кредит</button></div>
+  ${projectsCard(tx)}
   ${peopleCard(tx)}
   ${loans.some((l) => l.archived) ? `<details class="card"><summary>Архив</summary>${loans.filter((l) => l.archived).map((l) => `<button class="cfg-link" data-act="loan" data-id="${esc(l.id)}"><span>${esc(l.name)}</span><span class="muted small">${esc(l.bank || '')}</span><span class="chev">›</span></button>`).join('')}</details>` : ''}`;
+}
+
+// ---------- заказы ----------
+function projectsCard(tx) {
+  const ps = C.projectStatus(S.config, tx);
+  const act = ps.filter((p) => p.status !== 'done'), done = ps.filter((p) => p.status === 'done');
+  const owed = act.reduce((s, p) => s + (p.owed || 0), 0);
+  return `<section class="card">
+    <h3>Заказы ${H('Деньги заказа лежат в своём конверте и тратятся только на него. Пока заказ не завершён, в отчётах они не считаются доходом. «Завершить» — остаток переходит в свободные деньги, а прибыль заказа одной суммой попадает в доходы.')}</h3>
+    ${owed ? `<div class="tiles two"><div class="tile"><span>Ждать оплат</span><b class="pos">${fmt(owed)}</b></div><div class="tile"><span>На конвертах заказов</span><b>${fmt(act.reduce((s, p) => s + p.balance, 0))}</b></div></div>` : ''}
+    ${act.map((p) => `<button class="prj" data-act="prj-open" data-id="${esc(p.id)}">
+      <span class="prj-h"><b>${esc(p.name)}</b><span class="muted small">${p.price ? `цена ${fmt(p.price)}` : 'цена не указана'}</span></span>
+      ${p.price ? `<span class="prog"><span class="prog-fill" data-w="${Math.min(100, (p.received / p.price) * 100).toFixed(1)}"></span></span>` : ''}
+      <span class="prj-g"><span>получено <b>${fmt(p.received)}</b></span><span>потрачено <b>${fmt(p.spent)}</b></span><span>осталось <b>${fmt(p.balance)}</b></span>${p.owed ? `<span>ждать <b class="pos">${fmt(p.owed)}</b></span>` : ''}</span>
+    </button>`).join('') || '<p class="muted small">Активных заказов нет.</p>'}
+    <div class="toolbar"><button class="btn" data-act="prj-new">+ Заказ</button></div>
+    ${done.length ? `<details><summary class="muted small">Завершённые (${done.length})</summary>${done.map((p) => `<button class="cfg-link" data-act="prj-open" data-id="${esc(p.id)}"><span>${esc(p.name)}</span><span class="${p.profit >= 0 ? 'pos' : 'neg'}">${C.fmtMoney(p.profit, { sign: true })}</span><span class="chev">›</span></button>`).join('')}</details>` : ''}
+  </section>`;
+}
+
+function prjSheet(id) {
+  const p = id ? C.projectStatus(S.config, allTx()).find((x) => x.id === id) : null;
+  const inCats = S.config.categories.filter((c) => c.kind === 'in' && !c.archived);
+  const defCat = inCats.find((c) => c.id === 'side' || /подработ/i.test(c.name))?.id || inCats[0]?.id;
+  openSheet(`<form data-form="prj" data-id="${esc(id || '')}" class="cfgform" autocomplete="off">
+    <div class="sheet-h"><b>${p ? esc(p.name) : 'Новый заказ'}</b><button type="button" class="btn link" data-act="sheet-close">Закрыть</button></div>
+    ${p ? `<div class="tiles">
+      <div class="tile"><span>Получено</span><b>${fmt(p.received)}</b></div>
+      <div class="tile"><span>Потрачено</span><b>${fmt(p.spent)}</b></div>
+      <div class="tile"><span>${p.status === 'done' ? 'Прибыль' : 'На конверте'}</span><b class="${p.status === 'done' ? (p.profit >= 0 ? 'pos' : 'neg') : ''}">${fmt(p.status === 'done' ? p.profit : p.balance)}</b></div>
+    </div>
+    ${p.status !== 'done' ? `<p class="muted small">${p.owed ? `Заказчик ещё должен <b>${fmt(p.owed)}</b>. ` : ''}При завершении в свободные деньги перейдёт <b>${fmt(p.balance)}</b>.</p>
+    <div class="toolbar">
+      <button type="button" class="btn" data-act="prj-op" data-id="${esc(id)}" data-k="income">+ Оплата</button>
+      <button type="button" class="btn" data-act="prj-op" data-id="${esc(id)}" data-k="expense">+ Трата</button>
+      <button type="button" class="btn primary" data-act="prj-done" data-id="${esc(id)}">Завершить</button>
+    </div>` : `<p class="muted small">Завершён ${C.fmtDate(p.done)}.</p>`}
+    ${p.ops.length ? `<div class="list">${[...p.ops].reverse().map((t) => txRow(t, { date: true })).join('')}</div>` : ''}
+    <details><summary class="muted small">Изменить</summary>` : ''}
+      <label>Название<input name="name" value="${esc(p?.name || '')}" maxlength="60" required placeholder="Инфра для Миши"></label>
+      <div class="row2">
+        <label>Заказчик<input name="client" value="${esc(p?.client || '')}" maxlength="40"></label>
+        <label><span class="lt">Цена, ₽ ${H('Сколько всего должен заплатить заказчик. Можно поменять, если договорились о доплате. Пусто — цена не указана.')}</span><input name="price" inputmode="decimal" value="${esc(p?.price ?? '')}"></label>
+      </div>
+      ${p ? '' : `<div class="row2">
+        <label>Счёт<select name="account">${accOptions(defAcc())}</select></label>
+        <label>Категория дохода<select name="category">${inCats.map((c) => `<option value="${c.id}" ${c.id === defCat ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
+      </div>`}
+      <div class="sheet-actions">${p?.status === 'done' ? `<button type="button" class="btn" data-act="prj-reopen" data-id="${esc(id)}">Вернуть в работу</button>` : ''}<button class="btn primary grow" type="submit">${p ? 'Сохранить' : 'Создать'}</button></div>
+    ${p ? '</details>' : ''}
+  </form>`);
+}
+
+async function prjSubmit(f, fd) {
+  const id = f.dataset.id;
+  const name = fd.get('name').trim();
+  const price = parseAmount(fd.get('price') || '');
+  const base = { name, client: (fd.get('client') || '').trim() || undefined, price: Number.isFinite(price) && price > 0 ? price : undefined };
+  await busy(async () => {
+    if (id) {
+      await saveConfig((d) => ({ ...d, projects: d.projects.map((p) => (p.id === id ? { ...p, ...base } : p)), envelopes: d.envelopes.map((e) => (e.id === d.projects.find((p) => p.id === id).envelope ? { ...e, name: `Заказ: ${name}` } : e)) }), `заказ «${name}»`);
+    } else {
+      const pid = slug(name, new Set((S.config.projects || []).map((p) => p.id)));
+      const eid = slug(`prj_${pid}`, new Set(S.config.envelopes.map((e) => e.id)));
+      const account = fd.get('account');
+      await saveConfig((d) => ({ ...d, envelopes: [...d.envelopes, { id: eid, name: `Заказ: ${name}`, account, type: 'project', icon: '🧰' }], projects: [...(d.projects || []), { id: pid, ...base, envelope: eid, account, category: fd.get('category'), status: 'active' }] }), `новый заказ «${name}»`);
+    }
+    closeSheet();
+    rerender();
+  });
+}
+
+async function prjDone(id) {
+  const p = C.projectStatus(S.config, allTx()).find((x) => x.id === id);
+  if (!p) return;
+  await busy(async () => {
+    const free = C.defaultEnvelope(S.config, p.account);
+    // остаток конверта заказа — в свободные деньги счёта
+    if (Math.abs(p.balance) >= 0.01) {
+      const t = { id: C.newId(), date: C.today(), type: 'alloc', amount: Math.abs(p.balance), envelope: p.balance > 0 ? p.envelope : free, to_envelope: p.balance > 0 ? free : p.envelope, note: `заказ «${p.name}» завершён`, src: 'app', ts: new Date().toISOString() };
+      await saveTx(t);
+    }
+    await saveConfig((d) => ({ ...d, projects: d.projects.map((x) => (x.id === id ? { ...x, status: 'done', done: C.today() } : x)), envelopes: d.envelopes.map((e) => (e.id === p.envelope ? { ...e, archived: true } : e)) }), `заказ «${p.name}» завершён`);
+    closeSheet();
+    rerender();
+    toast(`Заказ завершён: ${p.profit >= 0 ? 'прибыль' : 'убыток'} ${fmt(Math.abs(p.profit))}`);
+    if (p.profit > 0) setTimeout(B.runAcross, 300);
+  });
 }
 
 // ---------- долги людей ----------
@@ -2387,7 +2507,7 @@ function loanAction(act, b) {
 // ================= Аналитика =================
 
 function anTx() {
-  return C.toBase(S.config, allTx(), S.rates).filter((t) => {
+  return C.recognizeProjects(S.config, C.toBase(S.config, allTx(), S.rates)).filter((t) => {
     if (t.prepay && !S.withPrepay) return false;
     if (S.repAcc && t.account !== S.repAcc) return false;
     if (S.repEnv && (t.type !== 'expense' || C.envelopeForExpense(S.config, t) !== S.repEnv)) return false;
@@ -2727,7 +2847,7 @@ function planCard() {
 }
 
 function forecastCard() {
-  const f = C.forecast(S.config, C.toBase(S.config, allTx(), S.rates), 3);
+  const f = C.forecast(S.config, C.recognizeProjects(S.config, C.toBase(S.config, allTx(), S.rates)), 3);
   if (f.insufficient) return `<section class="card"><h3>Прогноз денег</h3><p class="muted small">Появится через ${f.daysLeft} ${plural(f.daysLeft, 'день', 'дня', 'дней')} учёта — пока данных слишком мало.</p></section>`;
   return `<section class="card"><h3>Прогноз денег ${H(`По средним (${f.basis}): +${fmt(f.income)} / −${fmt(f.expense)} в месяц${f.interest ? `, в т. ч. проценты ≈ ${fmt(f.interest)}` : ''}.`)}</h3>
     ${f.rows.map((r) => `<div class="fc"><span>конец ${M_GEN[+r.month.slice(5) - 1]}</span><b class="${r.balance < 0 ? 'neg' : ''}">${fmt(r.balance)}</b></div>`).join('')}
@@ -3204,7 +3324,7 @@ function exportXlsx() {
   const typeName = { expense: 'Расход', income: 'Доход', transfer: 'Перевод', alloc: 'Распределение', adjust: 'Корректировка' };
   const ops = [['Дата', 'Тип', 'Сумма', 'Категория', 'Счёт', 'Куда', 'Конверт', 'Комментарий', 'Теги'],
     ...tx.map((t) => [t.date, typeName[t.type], t.type === 'expense' ? -t.amount : t.type === 'adjust' ? t.delta : t.amount, x.cat.get(t.category)?.name || '', x.acc.get(t.account)?.name || '', x.acc.get(t.to)?.name || x.env.get(t.to_envelope)?.name || '', x.env.get(t.type === 'expense' ? C.envelopeForExpense(S.config, t) : t.envelope)?.name || '', t.note || '', (t.tags || []).map((g) => '#' + g).join(' ')])];
-  const bt = C.toBase(S.config, allTx(), S.rates);
+  const bt = C.recognizeProjects(S.config, C.toBase(S.config, allTx(), S.rates));
   const tot = C.totals(bt, from, to);
   const cats = [['Категория', 'Сумма', 'Доля, %', 'Прошлый период'], ...C.categoryCompare(S.config, bt, from, to).map((c) => [c.name, c.value, tot.expense ? Math.round((c.value / tot.expense) * 1000) / 10 : 0, c.prev])];
   const months = C.monthsInRange(from, to);
@@ -3480,7 +3600,7 @@ function mountWhatIf() {
   const draw = () => {
     const o = readWhatIf();
     if (!o) return;
-    const r = C.whatIf(S.config, C.toBase(S.config, allTx(), S.rates), o, o.months);
+    const r = C.whatIf(S.config, C.recognizeProjects(S.config, C.toBase(S.config, allTx(), S.rates)), o, o.months);
     if (r.insufficient) {
       $('#wi-line').innerHTML = `<p class="muted small">Сценарии появятся через ${r.daysLeft} ${plural(r.daysLeft, 'день', 'дня', 'дней')} учёта — прогнозу нужны хотя бы две недели данных.</p>`;
       $('#wi-res').innerHTML = '';
@@ -3520,7 +3640,7 @@ function dismissed() {
 }
 function anomalyCard(limit = 3) {
   const dis = dismissed();
-  const list = C.anomalies(S.config, C.toBase(S.config, allTx(), S.rates)).filter((a) => !dis.has(a.id));
+  const list = C.anomalies(S.config, C.recognizeProjects(S.config, C.toBase(S.config, allTx(), S.rates))).filter((a) => !dis.has(a.id));
   if (!list.length) return '';
   const shown = limit ? list.slice(0, limit) : list;
   return `<section class="card notice">${busya('check', 'peek')}<h3>Подсказки ${H('Что выбивается из обычного: рост категории, крупные траты, новые регулярные платежи, изменение цены подписки, возможные дубли. × — скрыть подсказку.')}</h3>
