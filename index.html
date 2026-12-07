@@ -18,24 +18,55 @@
   <script type="module" src="js/app.js"></script>
 </head>
 <body>
+  <svg xmlns="http://www.w3.org/2000/svg" class="sprite" width="0" height="0" aria-hidden="true" focusable="false">
+  <defs>
+    <symbol id="i-home" viewBox="0 0 48 48"><path class="is" d="M22 8 A18 18 0 1 0 40 26"/><path class="is" d="M25.5 4.5 A18 18 0 0 1 43.5 22.5 H25.5 Z"/></symbol>
+    <symbol id="i-home-on" viewBox="0 0 48 48"><path class="is" d="M22 8 A18 18 0 1 0 40 26"/><path class="if" d="M25.5 4.5 A18 18 0 0 1 43.5 22.5 H25.5 Z"/></symbol>
+    <symbol id="i-list" viewBox="0 0 48 48"><rect class="is" x="6" y="6" width="36" height="36" rx="7"/><path class="is" d="M6 16 H42 M13 26 H35 M13 34 H28"/></symbol>
+    <symbol id="i-list-on" viewBox="0 0 48 48"><rect class="is" x="6" y="6" width="36" height="36" rx="7"/><path class="if" d="M6 13 A7 7 0 0 1 13 6 H35 A7 7 0 0 1 42 13 V17 H6 Z"/><path class="is" d="M13 26 H35 M13 34 H28"/></symbol>
+    <symbol id="i-chart" viewBox="0 0 48 48"><path class="is" d="M9 42 V30 M19 42 V20 M29 42 V8 M39 42 V24"/></symbol>
+    <symbol id="i-chart-on" viewBox="0 0 48 48"><path class="is ib" d="M9 42 V30 M19 42 V20 M29 42 V8 M39 42 V24"/></symbol>
+    <symbol id="i-env" viewBox="0 0 48 48"><rect class="is" x="7" y="7" width="14" height="14" rx="4"/><rect class="is" x="27" y="7" width="14" height="14" rx="4"/><rect class="is" x="7" y="27" width="14" height="14" rx="4"/><rect class="is" x="27" y="27" width="14" height="14" rx="4"/></symbol>
+    <symbol id="i-env-on" viewBox="0 0 48 48"><rect class="is" x="7" y="7" width="14" height="14" rx="4"/><rect class="is" x="27" y="7" width="14" height="14" rx="4"/><rect class="is" x="7" y="27" width="14" height="14" rx="4"/><rect class="is" x="27" y="27" width="14" height="14" rx="4"/><circle class="if" cx="14" cy="14" r="2.8"/><circle class="if" cx="34" cy="14" r="2.8"/><circle class="if" cx="14" cy="34" r="2.8"/><circle class="if" cx="34" cy="34" r="2.8"/></symbol>
+    <symbol id="i-loan" viewBox="0 0 48 48"><path class="is" d="M6 17 L24 7 L42 17 Z"/><path class="is" d="M11 22 V35 M19.5 22 V35 M28.5 22 V35 M37 22 V35 M6 41 H42"/></symbol>
+    <symbol id="i-loan-on" viewBox="0 0 48 48"><path class="if" d="M6 17 L24 7 L42 17 Z"/><path class="is" d="M6 17 L24 7 L42 17 Z"/><path class="is" d="M11 22 V35 M19.5 22 V35 M28.5 22 V35 M37 22 V35 M6 41 H42"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 48 48"><path class="is" d="M38.95 18.88 L44.36 21.59 L44.36 26.41 L38.95 29.12 L38.19 30.95 L40.10 36.69 L36.69 40.10 L30.95 38.19 L29.12 38.95 L26.41 44.36 L21.59 44.36 L18.88 38.95 L17.05 38.19 L11.31 40.10 L7.90 36.69 L9.81 30.95 L9.05 29.12 L3.64 26.41 L3.64 21.59 L9.05 18.88 L9.81 17.05 L7.90 11.31 L11.31 7.90 L17.05 9.81 L18.88 9.05 L21.59 3.64 L26.41 3.64 L29.12 9.05 L30.95 9.81 L36.69 7.90 L40.10 11.31 L38.19 17.05 Z"/><circle class="is" cx="24" cy="24" r="6.5"/></symbol>
+    <symbol id="i-gear-on" viewBox="0 0 48 48"><path class="if" fill-rule="evenodd" d="M38.95 18.88 L44.36 21.59 L44.36 26.41 L38.95 29.12 L38.19 30.95 L40.10 36.69 L36.69 40.10 L30.95 38.19 L29.12 38.95 L26.41 44.36 L21.59 44.36 L18.88 38.95 L17.05 38.19 L11.31 40.10 L7.90 36.69 L9.81 30.95 L9.05 29.12 L3.64 26.41 L3.64 21.59 L9.05 18.88 L9.81 17.05 L7.90 11.31 L11.31 7.90 L17.05 9.81 L18.88 9.05 L21.59 3.64 L26.41 3.64 L29.12 9.05 L30.95 9.81 L36.69 7.90 L40.10 11.31 L38.19 17.05 Z M30.5 24 A6.5 6.5 0 1 0 17.5 24 A6.5 6.5 0 1 0 30.5 24 Z"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 48 48"><path class="is" d="M39 24 A15 15 0 1 1 34.6 13.4"/><path class="is" d="M39.2 7.5 V15.5 H31.2"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 48 48"><path class="is" d="M24 10 V38 M10 24 H38"/></symbol>
+    <symbol id="i-out" viewBox="0 0 48 48"><path class="is" d="M14 34 L34 14 M18 14 H34 V30"/></symbol>
+    <symbol id="i-in" viewBox="0 0 48 48"><path class="is" d="M34 14 L14 34 M30 34 H14 V18"/></symbol>
+    <symbol id="i-transfer" viewBox="0 0 48 48"><path class="is" d="M9 17 H37 L30 10 M39 31 H11 L18 38"/></symbol>
+    <symbol id="i-alloc" viewBox="0 0 48 48"><rect class="is" x="7" y="19" width="34" height="21" rx="5"/><path class="is" d="M8 22 L24 32 L40 22 M24 4 V15 M19 10 L24 15 L29 10"/></symbol>
+    <symbol id="i-adjust" viewBox="0 0 48 48"><path class="is" d="M24 8 V24 M16 16 H32 M16 37 H32"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 48 48"><path class="is" d="M9 39 H17 L37.5 18.5 A4 4 0 0 0 37.5 12.8 L35.2 10.5 A4 4 0 0 0 29.5 10.5 L9 31 Z M27 13 L35 21"/></symbol>
+    <symbol id="i-target" viewBox="0 0 48 48"><circle class="is" cx="24" cy="24" r="16"/><circle class="is" cx="24" cy="24" r="8.5"/><circle class="if" cx="24" cy="24" r="2.4"/></symbol>
+    <symbol id="i-check" viewBox="0 0 48 48"><path class="is" d="M10 25 L19 34 L38 15"/></symbol>
+    <symbol id="i-x" viewBox="0 0 48 48"><path class="is" d="M13 13 L35 35 M35 13 L13 35"/></symbol>
+    <symbol id="i-up" viewBox="0 0 48 48"><path class="is" d="M24 38 V10 M12 22 L24 10 L36 22"/></symbol>
+    <symbol id="i-down" viewBox="0 0 48 48"><path class="is" d="M24 10 V38 M12 26 L24 38 L36 26"/></symbol>
+    <symbol id="i-pocket" viewBox="0 0 48 48"><path class="is" d="M10 9 H38 V25 C38 32.5 31.8 37.8 24 40 C16.2 37.8 10 32.5 10 25 Z"/><path class="is" d="M10 16.5 C14.6 19.7 19.2 21 24 21 S33.4 19.7 38 16.5"/></symbol>
+  </defs>
+</svg>
+
   <header class="top">
     <h1 id="title">Карман</h1>
     <div id="hdr-actions" hidden>
-      <button class="icon-btn" data-act="refresh" aria-label="Обновить" title="Обновить">⟳</button>
-      <button class="icon-btn" data-act="nav" data-view="set" aria-label="Настройки" title="Настройки">⚙</button>
+      <button class="icon-btn" data-act="refresh" aria-label="Обновить" title="Обновить"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg></button>
+      <button class="icon-btn" data-act="nav" data-view="set" aria-label="Настройки" title="Настройки"><svg class="i" aria-hidden="true"><use href="#i-gear"/></svg></button>
     </div>
   </header>
 
   <main id="main"><div class="loading">Загружаю…</div></main>
 
   <nav id="nav" hidden>
-    <button data-act="nav" data-view="home"><span class="ni">◎</span><span>Обзор</span></button>
-    <button data-act="nav" data-view="ops"><span class="ni">≡</span><span>Операции</span></button>
-    <button data-act="nav" data-view="rep"><span class="ni">▥</span><span>Отчёты</span></button>
-    <button data-act="nav" data-view="env"><span class="ni">▤</span><span>Конверты</span></button>
-    <button data-act="nav" data-view="loans"><span class="ni">%</span><span>Кредиты</span></button>
+    <button data-act="nav" data-view="home"><span class="ni"><svg class="i off" aria-hidden="true"><use href="#i-home"/></svg><svg class="i on" aria-hidden="true"><use href="#i-home-on"/></svg></span><span>Обзор</span></button>
+    <button data-act="nav" data-view="ops"><span class="ni"><svg class="i off" aria-hidden="true"><use href="#i-list"/></svg><svg class="i on" aria-hidden="true"><use href="#i-list-on"/></svg></span><span>Операции</span></button>
+    <button data-act="nav" data-view="rep"><span class="ni"><svg class="i off" aria-hidden="true"><use href="#i-chart"/></svg><svg class="i on" aria-hidden="true"><use href="#i-chart-on"/></svg></span><span>Отчёты</span></button>
+    <button data-act="nav" data-view="env"><span class="ni"><svg class="i off" aria-hidden="true"><use href="#i-env"/></svg><svg class="i on" aria-hidden="true"><use href="#i-env-on"/></svg></span><span>Конверты</span></button>
+    <button data-act="nav" data-view="loans"><span class="ni"><svg class="i off" aria-hidden="true"><use href="#i-loan"/></svg><svg class="i on" aria-hidden="true"><use href="#i-loan-on"/></svg></span><span>Кредиты</span></button>
   </nav>
-  <button id="fab" class="fab" data-act="add" aria-label="Добавить операцию" hidden>+</button>
+  <button id="fab" class="fab" data-act="add" aria-label="Добавить операцию" hidden><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg></button>
 
   <div id="sheet" class="sheet-wrap" hidden>
     <div class="sheet" role="dialog" aria-modal="true"><div id="sheet-body"></div></div>

@@ -5,7 +5,7 @@ import { $, $$, esc, toast, download, parseAmount, openSheet, closeSheet } from 
 import { makeXlsx } from './xlsx.js';
 import { barsHTML, applyWidths, columnsSVG, attachTooltip, lineSVG, attachLineTooltip, barsSVG, legendHTML, calendarHTML } from './charts.js';
 
-const APP_VERSION = '1.3.2';
+const APP_VERSION = '1.4.0';
 const LOCK_AFTER_MS = 5 * 60 * 1000;
 
 // Защита от встраивания в чужие страницы.
@@ -28,6 +28,8 @@ const S = {
 };
 
 const fmt = (v) => C.fmtMoney(v);
+// иконка из спрайта в index.html
+const I = (n, cls = '') => `<svg class="i ${cls}" aria-hidden="true"><use href="#i-${n}"/></svg>`;
 // счёт по умолчанию и счёт для обязательных платежей — из настроек, без зашитых id
 const actAcc = () => S.config.accounts.filter((a) => !a.archived);
 const defAcc = () => (actAcc().some((a) => a.id === S.config.defaults?.account) ? S.config.defaults.account : (actAcc().find((a) => a.kind === 'card') || actAcc()[0])?.id);
@@ -103,7 +105,7 @@ function showLock(msg = '') {
   $('#title').textContent = 'Карман';
   $('#main').innerHTML = `
   <form class="card auth lock" data-form="unlock" autocomplete="off">
-    <div class="lock-ico" aria-hidden="true">₽</div>
+    <div class="lock-ico" aria-hidden="true">${I('pocket')}</div>
     <label>PIN<input name="pin" type="password" inputmode="numeric" required autofocus autocomplete="current-password"></label>
     ${msg ? `<p class="err">${esc(msg)}</p>` : ''}
     <button class="btn primary" type="submit">Открыть</button>
@@ -253,7 +255,7 @@ function txAmount(t) {
   return `<span class="amt neutral">${fmt(t.amount)}</span>`;
 }
 
-const KIND_ICON = { expense: '−', income: '+', transfer: '⇄', alloc: '↦', adjust: '±' };
+const KIND_ICON = { expense: I('out'), income: I('in'), transfer: I('transfer'), alloc: I('alloc'), adjust: I('adjust') };
 
 function txRow(t, { date = false } = {}) {
   const x = ix();
@@ -266,7 +268,7 @@ function txRow(t, { date = false } = {}) {
   const src = t.src && t.src !== 'app' ? `<span class="src">${esc({ claude: 'внесено помощником', dot: 'от дота', statement: 'из выписки' }[t.src] || t.src)}</span>` : '';
   const ci = (t.type === 'expense' || t.type === 'income') && ico(x.cat.get(t.category));
   return `<button class="tx ${selm && S.sel.has(t.id) ? 'sel' : ''}" data-act="${selm ? 'sel' : 'edit'}" data-id="${esc(t.id)}">
-    <span class="tick" aria-hidden="true">${selm && S.sel.has(t.id) ? '✓' : ''}</span>
+    <span class="tick" aria-hidden="true">${selm && S.sel.has(t.id) ? I('check') : ''}</span>
     <span class="tx-ico k-${t.type} ${ci ? 'emo' : ''}" aria-hidden="true">${ci || KIND_ICON[t.type]}</span>
     <span class="tx-main"><span class="tx-title">${esc(txTitle(t))} ${q}</span><span class="tx-sub">${sub}${src}</span></span>
     ${txAmount(t)}
@@ -287,7 +289,7 @@ function envRows(envs, R, st, editable = false) {
                <span class="env-sub">цель ${fmt(g.target)}${g.left ? ` · осталось ${fmt(g.left)}` : ' · собрано'}${g.perPeriod ? ` · по ${fmt(g.perPeriod)} за период` : ''}</span>` : ''}
         ${extra}${eta}
       </button>`;
-      return editable && e.type !== 'unalloc' ? `<div class="env-wrap">${row}<button class="icon-btn sm" data-act="cfg-edit" data-kind="env" data-id="${esc(e.id)}" aria-label="Изменить конверт">✎</button></div>` : row;
+      return editable && e.type !== 'unalloc' ? `<div class="env-wrap">${row}<button class="icon-btn sm" data-act="cfg-edit" data-kind="env" data-id="${esc(e.id)}" aria-label="Изменить конверт">${I('edit')}</button></div>` : row;
     })
     .join('');
 }
@@ -407,7 +409,7 @@ function renderEnv() {
       const g = single ? C.goalStatus(envs[0], R.budget[envs[0].id] || 0) : null;
       return `<section class="card">
         <div class="acc-h"><h3>${esc(withIco(a))}</h3><span class="acc-v">${fmt(R.money[a.id] || 0)}</span>
-          <span class="acc-tools"><button class="icon-btn sm" data-act="cfg-edit" data-kind="acc" data-id="${esc(a.id)}" aria-label="Изменить счёт" title="Изменить счёт">✎</button>${single ? `<button class="icon-btn sm" data-act="cfg-edit" data-kind="env" data-id="${esc(envs[0].id)}" aria-label="Цель и лимит" title="Цель и лимит">🎯</button>` : `<button class="icon-btn sm" data-act="cfg-new" data-kind="env" data-sub="${esc(a.id)}" aria-label="Добавить конверт" title="Добавить конверт">＋</button>`}</span></div>
+          <span class="acc-tools"><button class="icon-btn sm" data-act="cfg-edit" data-kind="acc" data-id="${esc(a.id)}" aria-label="Изменить счёт" title="Изменить счёт">${I('edit')}</button>${single ? `<button class="icon-btn sm" data-act="cfg-edit" data-kind="env" data-id="${esc(envs[0].id)}" aria-label="Цель и лимит" title="Цель и лимит">${I('target')}</button>` : `<button class="icon-btn sm" data-act="cfg-new" data-kind="env" data-sub="${esc(a.id)}" aria-label="Добавить конверт" title="Добавить конверт">${I('plus')}</button>`}</span></div>
         ${single ? (g ? `<button class="env solo" data-act="env" data-id="${esc(envs[0].id)}"><span class="prog"><span class="prog-fill" data-w="${(g.pct * 100).toFixed(1)}"></span></span>
             <span class="env-sub">цель ${fmt(g.target)}${g.left ? ` · осталось ${fmt(g.left)}` : ' · собрано'}${g.perPeriod ? ` · по ${fmt(g.perPeriod)} за период` : ''}</span>${goalLine(envs[0])}</button>` : '')
           : envRows(envs, R, st, true)}
@@ -1194,7 +1196,7 @@ async function saveConfig(fn, msg) {
 }
 
 const back = '<button class="btn link back" data-act="nav" data-view="set">← Настройки</button>';
-const moveBtns = (kind, id) => `<span class="mv"><button class="icon-btn sm" data-act="cfg-move" data-kind="${kind}" data-id="${esc(id)}" data-dir="-1" aria-label="Выше">↑</button><button class="icon-btn sm" data-act="cfg-move" data-kind="${kind}" data-id="${esc(id)}" data-dir="1" aria-label="Ниже">↓</button></span>`;
+const moveBtns = (kind, id) => `<span class="mv"><button class="icon-btn sm" data-act="cfg-move" data-kind="${kind}" data-id="${esc(id)}" data-dir="-1" aria-label="Выше">${I('up')}</button><button class="icon-btn sm" data-act="cfg-move" data-kind="${kind}" data-id="${esc(id)}" data-dir="1" aria-label="Ниже">${I('down')}</button></span>`;
 
 function cfgRow(kind, item, sub) {
   return `<div class="cfg-row ${item.archived ? 'arch' : ''}">
@@ -1910,7 +1912,7 @@ function renderCat() {
   const tot = C.totals(all, from, to)[kind];
   const places = C.topPlaces(inR, from, to, 8);
   return `
-  <div class="h3row"><button class="btn link back" data-act="nav" data-view="rep">← Отчёты</button><button class="btn link" data-act="cfg-edit" data-kind="cat" data-id="${esc(c.id)}">✎ Изменить</button></div>
+  <div class="h3row"><button class="btn link back" data-act="nav" data-view="rep">← Отчёты</button><button class="btn link" data-act="cfg-edit" data-kind="cat" data-id="${esc(c.id)}">${I('edit')} Изменить</button></div>
   <section class="hero">
     <div class="label">${esc(withIco(c))} · ${C.fmtDate(from)} — ${C.fmtDate(to)}</div>
     <div class="big"><span data-count="${sum}">${fmt(sum)}</span> ${dlt(sum, prevOk(pf) ? prev : null, kind === 'income')}</div>
@@ -2071,10 +2073,10 @@ function renderPlan() {
   ${p.note ? `<section class="card info">${esc(p.note)}</section>` : ''}
   <section class="card">
     ${items.map((i) => `<div class="pli ${i.done ? 'done' : ''}">
-      <button class="chk" data-act="plan-toggle" data-id="${esc(i.id)}" aria-label="${i.done ? 'Снять отметку' : 'Сделано'}">${i.done ? '✓' : ''}</button>
+      <button class="chk" data-act="plan-toggle" data-id="${esc(i.id)}" aria-label="${i.done ? 'Снять отметку' : 'Сделано'}">${i.done ? I('check') : ''}</button>
       <span class="pli-t"><b>${esc(planItemText(i))}</b>${i.note ? `<span class="muted small">${esc(i.note)}</span>` : ''}</span>
       <b>${fmt(i.amount)}</b>
-      <button class="icon-btn sm" data-act="plan-del" data-id="${esc(i.id)}" aria-label="Убрать">×</button>
+      <button class="icon-btn sm" data-act="plan-del" data-id="${esc(i.id)}" aria-label="Убрать">${I('x')}</button>
     </div>`).join('') || '<p class="muted small">Пунктов нет.</p>'}
     <div class="toolbar"><button class="btn" data-act="plan-add">+ Пункт</button></div>
   </section>
@@ -2247,7 +2249,7 @@ function splitHTML(t) {
   const rows = t.split.length ? t.split : [{ category: t.category, amount: '' }, { category: '', amount: '' }];
   return `<div class="split"><div class="h3row"><b>Разбивка покупки</b><button type="button" class="btn link" data-act="split-add">+ строка</button></div>
     ${rows.map((r, i) => `<div class="split-row"><select name="split_cat"><option value="">категория</option>${cats.map((c) => `<option value="${c.id}" ${c.id === r.category ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
-      <input name="split_amt" inputmode="decimal" value="${esc(r.amount ?? '')}" placeholder="сумма"><button type="button" class="icon-btn sm" data-act="split-del" data-i="${i}" aria-label="Убрать">×</button></div>`).join('')}
+      <input name="split_amt" inputmode="decimal" value="${esc(r.amount ?? '')}" placeholder="сумма"><button type="button" class="icon-btn sm" data-act="split-del" data-i="${i}" aria-label="Убрать">${I('x')}</button></div>`).join('')}
     <div class="split-left" id="splitleft"></div></div>`;
 }
 
@@ -2580,7 +2582,7 @@ async function initRepo(fd) {
 // ================= Проценты =================
 
 function interestLine(a, ic) {
-  if (ic.needsDay) return `<div class="intl warn-t">${ic.rate}% · укажи число выплаты процентов в настройках счёта (✎)</div>`;
+  if (ic.needsDay) return `<div class="intl warn-t">${ic.rate}% · укажи число выплаты процентов в настройках счёта (карандаш)</div>`;
   const parts = [`${ic.rate}% годовых, ${a.accrual === 'min' ? 'на минимальный остаток' : 'на ежедневный остаток'}`];
   if (ic.tier) parts.push(`траты за ${M_SHORT[+ic.tier.ym.slice(5) - 1]} ${fmt(ic.tier.spend)}${ic.tier.next ? `, до ${ic.tier.next.rate}% ещё ${fmt(ic.tier.next.left)}` : ' — максимальная ступень'}`);
   parts.push(`накапало с ${C.fmtDate(ic.current.from)}: <b>+${fmt(ic.current.accrued)}</b>`);
@@ -2612,7 +2614,7 @@ function tiersHTML(item) {
   const sel = new Set(item.tier_accounts?.length ? item.tier_accounts : cards);
   return `<div class="tiers">
     ${tiers.map((t, i) => `<div class="tier-row"><span>от</span><input name="tier_from" inputmode="decimal" value="${t.from ?? ''}" ${i === 0 ? 'readonly' : ''}><span>₽ →</span><input name="tier_rate" inputmode="decimal" value="${t.rate ?? ''}"><span>%</span>
-      ${tiers.length > 1 ? `<button type="button" class="icon-btn sm" data-act="tier-del" data-i="${i}" aria-label="Убрать ступень">×</button>` : '<span></span>'}</div>`).join('')}
+      ${tiers.length > 1 ? `<button type="button" class="icon-btn sm" data-act="tier-del" data-i="${i}" aria-label="Убрать ступень">${I('x')}</button>` : '<span></span>'}</div>`).join('')}
     <button type="button" class="btn link" data-act="tier-add">+ ступень</button>
     <label>Траты какого месяца<select name="tier_basis"><option value="same" ${item.tier_basis !== 'prev' ? 'selected' : ''}>этого же месяца</option><option value="prev" ${item.tier_basis === 'prev' ? 'selected' : ''}>прошлого месяца</option></select></label>
     <div class="muted small">Чьи траты считаются:</div>

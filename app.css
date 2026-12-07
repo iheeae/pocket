@@ -454,3 +454,64 @@ input:disabled { opacity: .6; }
 .chk-list { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 4px 0 6px; }
 .chk-list .check { margin: 0; }
 details.adv { margin-bottom: 10px; }
+/* иконки (спрайт в index.html, сетка 48×48) */
+.i { width: 22px; height: 22px; flex: none; vertical-align: middle; overflow: visible; }
+.is { fill: none; stroke: currentColor; stroke-width: 3.4; stroke-linecap: round; stroke-linejoin: round; }
+.is.ib { stroke-width: 6; }
+.if { fill: currentColor; stroke: none; }
+#nav .ni { position: relative; display: grid; place-items: center; width: 26px; height: 26px; }
+#nav .ni .i { position: absolute; inset: 0; width: 26px; height: 26px; transition: opacity .2s ease, transform .25s var(--ease-spring); }
+#nav .ni .on { opacity: 0; transform: scale(.85); }
+#nav button.on .ni .on { opacity: 1; transform: none; }
+#nav button.on .ni .off { opacity: 0; transform: scale(.85); }
+.icon-btn { display: inline-grid; place-items: center; color: var(--text); }
+.icon-btn .i { width: 21px; height: 21px; }
+.icon-btn.sm .i { width: 16px; height: 16px; }
+.fab { display: grid; place-items: center; }
+.fab .i { width: 28px; height: 28px; }
+.fab .is { stroke-width: 4.2; }
+.tx-ico .i { width: 19px; height: 19px; }
+.tx-ico.k-expense { color: var(--text-2); }
+.tick .i, .chk .i { width: 17px; height: 17px; }
+.tick .is, .chk .is { stroke-width: 5; }
+.chk { display: grid; place-items: center; }
+.lock-ico .i { width: 38px; height: 38px; }
+.btn.link .i { width: 16px; height: 16px; vertical-align: -3px; }
+
+/* ================= Плавающие островки ================= */
+:root { --nav-on: #7298d8; --island: color-mix(in srgb, var(--surface) 86%, transparent); --island-line: color-mix(in srgb, var(--line) 80%, transparent); --island-shadow: 0 10px 30px rgb(0 0 0 / .35), 0 1px 0 rgb(255 255 255 / .03) inset; --gap: 10px; }
+:root[data-theme="light"] { --nav-on: #3f6fc0; --island-shadow: 0 10px 28px rgb(20 30 60 / .12); }
+@media (prefers-color-scheme: light) { :root:where(:not([data-theme="dark"])) { --nav-on: #3f6fc0; --island-shadow: 0 10px 28px rgb(20 30 60 / .12); } }
+
+.top {
+  margin: calc(var(--gap) + env(safe-area-inset-top, 0px)) auto 0; padding: 8px 10px 8px 18px;
+  width: min(696px, calc(100% - 2 * var(--gap)));
+  top: calc(var(--gap) + env(safe-area-inset-top, 0px));
+  background: var(--island); border: 1px solid var(--island-line); border-radius: 20px;
+  box-shadow: var(--island-shadow); backdrop-filter: blur(16px) saturate(1.4); -webkit-backdrop-filter: blur(16px) saturate(1.4);
+}
+.top h1 { font-size: 20px; }
+main { padding-top: 14px; padding-bottom: calc(var(--nav-h) + 96px + var(--safe-b)); }
+
+#nav {
+  left: 50%; right: auto; bottom: calc(var(--gap) + var(--safe-b)); transform: translateX(-50%);
+  width: min(696px, calc(100% - 2 * var(--gap))); height: var(--nav-h); padding: 0 6px;
+  background: var(--island); border: 1px solid var(--island-line); border-radius: 24px;
+  box-shadow: var(--island-shadow); backdrop-filter: blur(16px) saturate(1.4); -webkit-backdrop-filter: blur(16px) saturate(1.4);
+}
+#nav button { border-radius: 16px; margin: 6px 2px; gap: 3px; }
+#nav button.on { color: var(--nav-on); background: color-mix(in srgb, var(--nav-on) 13%, transparent); }
+.fab { bottom: calc(var(--nav-h) + var(--gap) + 12px + var(--safe-b)); right: max(var(--gap), calc(50% - 348px)); border-radius: 20px; }
+.toast { bottom: calc(var(--nav-h) + 92px + var(--safe-b)); }
+@media (min-width: 760px) {
+  .top { padding-left: 18px; padding-right: 10px; }
+  #nav { padding: 0 6px; }
+  .fab { right: calc(50% - 348px); }
+}
+.sheet { margin: 0 var(--gap) calc(var(--gap) + var(--safe-b)); border-radius: 24px; width: min(696px, calc(100% - 2 * var(--gap))); padding-bottom: 16px; box-shadow: 0 -6px 30px rgb(0 0 0 / .35); }
+.sheet-wrap { align-items: flex-end; }
+@media print { .top { box-shadow: none; border: 0; } }
+
+/* при печати и на экранах без поддержки blur — плотный фон */
+@supports not (backdrop-filter: blur(1px)) { .top, #nav { background: var(--surface); } }
+.sprite { position: absolute; width: 0; height: 0; overflow: hidden; }

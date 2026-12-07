@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="212" viewBox="0 0 720 212" role="img" aria-label="Копирование токена">
+<style>text{font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif} .t{fill:#1f2328;font-size:14px} .m{fill:#59636e;font-size:12.5px} .h{fill:#1f2328;font-size:17px;font-weight:600} .b{font-weight:600} .w{fill:#fff;font-size:13px;font-weight:600} .n{fill:#fff;font-size:13px;font-weight:700} .a{fill:#257de0;font-size:13px;font-weight:600}</style>
+<rect x="0.5" y="0.5" width="719" height="211" rx="14" fill="#ffffff" stroke="#d1d9e0"/>
+<text x="28" y="40" class="h">Токен создан</text>
+<rect x="28" y="60" width="664" height="44" rx="8" fill="#dafbe1" stroke="#4ac26b"/><text x="44" y="87" class="t">✓ Make sure to copy your personal access token now. You won’t be able to see it again!</text>
+<rect x="28" y="120" width="560" height="40" rx="6" fill="#fff" stroke="#257de0" stroke-width="2"/><text x="42" y="145" class="t" style="font-family:ui-monospace,Menlo,Consolas,monospace">github_pat_11AXXXXXX0abcdEFGH…</text>
+<rect x="600" y="120" width="92" height="40" rx="6" fill="#f6f8fa" stroke="#d1d9e0"/><text x="646" y="145" text-anchor="middle" class="t">Copy</text>
+<text x="28" y="190" class="m">Скопируй токен — GitHub покажет его один раз. Никому не отправляй и не сохраняй в репозиторий.</text></svg>

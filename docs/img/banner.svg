@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="260" viewBox="0 0 900 260" role="img" aria-label="Карман — личные финансы"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0f1730"/><stop offset="1" stop-color="#1b2f5e"/></linearGradient>
+<linearGradient id="g2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#338ced"/><stop offset="1" stop-color="#1b64be"/></linearGradient></defs>
+<rect x="0" y="0" width="900" height="260" rx="18" fill="url(#g)"/>
+<circle cx="790" cy="40" r="140" fill="#338ced" opacity=".12"/><circle cx="860" cy="230" r="90" fill="#e76624" opacity=".10"/>
+<rect x="56" y="70" width="120" height="120" rx="30" fill="url(#g2)"/>
+<rect x="80" y="104" width="72" height="52" rx="8" fill="none" stroke="#fff" stroke-width="6"/><path d="M84 110 L116 134 L148 110" fill="none" stroke="#fff" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="210" y="126" style="font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:54px;font-weight:800;fill:#fff">Карман</text>
+<text x="212" y="162" style="font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:19px;fill:#c9d7f2">Личные финансы по методу конвертов</text>
+<text x="212" y="192" style="font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;fill:#8fa6cf">Данные — только в твоём приватном репозитории. Без сервера, без подписок.</text></svg>
