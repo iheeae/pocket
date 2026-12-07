@@ -22,9 +22,15 @@ name: check
 on: [push, pull_request]
 permissions:
   contents: read
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   check:
+    # только записи ассистента голосового ввода (коммиты «agent: …») и pull request
+    if: github.event_name == 'pull_request' || startsWith(github.event.head_commit.message, 'agent:')
     runs-on: ubuntu-latest
+    timeout-minutes: 3
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -32,4 +38,4 @@ jobs:
           node-version: 22
       - run: node tools/fin.mjs check
 ```
-Тогда каждый коммит (ваш, приложения или ассистента) будет проверяться.
+Тогда будут проверяться записи ассистента голосового ввода — они пишутся в файлы вручную, и ошибка в них может сломать месяц. Приложение проверяет свои записи само. Проверка в приватном репозитории тратит бесплатные минуты GitHub Actions (около минуты на запуск).
