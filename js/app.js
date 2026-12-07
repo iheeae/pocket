@@ -6,9 +6,10 @@ import { makeXlsx } from './xlsx.js';
 import './dropdown.js';
 import * as O from './offline.js';
 import * as Q from './qr.js';
+import * as B from './mascot.js';
 import { barsHTML, applyWidths, columnsSVG, attachTooltip, lineSVG, attachLineTooltip, barsSVG, legendHTML, calendarHTML } from './charts.js';
 
-const APP_VERSION = '1.13.1';
+const APP_VERSION = '1.14.0';
 const LOCK_AFTER_MS = 5 * 60 * 1000;
 
 // Защита от встраивания в чужие страницы.
@@ -38,6 +39,8 @@ const isForeign = (acc) => C.accCur(S.config, acc) !== C.baseCur(S.config);
 const I = (n, cls = '') => `<svg class="i ${cls}" aria-hidden="true"><use href="#i-${n}"/></svg>`;
 // значок «i» с подсказкой по наведению/тапу
 const H = (text) => `<span class="hint" role="button" tabindex="0" data-tip="${esc(text)}" aria-label="Подсказка">${I('info')}</span>`;
+const busya = (state = 'wait', cls = '') => (B.enabled() ? `<span class="busya-slot ${cls}" data-busya="${state}" aria-hidden="true"></span>` : '');
+const empty = (text, state = 'wait') => `<div class="empty-st">${busya(state)}<p class="muted">${text}</p></div>`;
 const fmtS = (d) => `${+d.slice(8)} ${M_SHORT[+d.slice(5, 7) - 1]}`;
 // счёт по умолчанию и счёт для обязательных платежей — из настроек, без зашитых id
 const actAcc = () => S.config.accounts.filter((a) => !a.archived);
@@ -178,7 +181,7 @@ function showLock(msg = '') {
   $('#title').textContent = 'Карман';
   $('#main').innerHTML = `
   <form class="card auth lock" data-form="unlock" autocomplete="off">
-    <div class="lock-ico" aria-hidden="true">${I('pocket')}</div>
+    ${B.enabled() ? `<div class="lock-busya" data-busya="${msg ? 'fail' : 'hello'}" data-busya-then="idle"></div>` : `<div class="lock-ico" aria-hidden="true">${I('pocket')}</div>`}
     ${V.extras().length ? `<p class="center small"><b>${esc(V.label(V.load()))}</b></p><div class="chips center">${V.extras().map((x, i) => `<button type="button" class="chip" data-act="vault-use" data-i="${i}">${esc(V.label(x))}</button>`).join('')}</div>` : ''}
     <label>PIN<input name="pin" type="password" inputmode="numeric" required autofocus autocomplete="current-password"></label>
     ${msg ? `<p class="err">${esc(msg)}</p>` : ''}
@@ -210,7 +213,7 @@ async function start(repo) {
     S.ckey = null;
   }
   shell(true);
-  $('#main').innerHTML = '<div class="skel" aria-label="Загрузка"><i></i><i></i><i></i><i></i></div>';
+  $('#main').innerHTML = `${busya('work', 'load')}<div class="skel" aria-label="Загрузка"><i></i><i></i><i></i><i></i></div>`;
   try {
     if (!(await repo.branchExists(repo.branch))) {
       const info = await repo.check();
@@ -509,7 +512,7 @@ function renderHome() {
     recent: () => {
       const recent = C.sortTx(tx).reverse().slice(0, 6);
       return `<section class="card"><div class="h3row"><h3>Последние операции</h3><button class="btn link" data-act="nav" data-view="ops">Все</button></div>
-    ${recent.length ? recent.map((t) => txRow(t, { date: true })).join('') : '<p class="muted">Операций пока нет. Нажмите «+».</p>'}</section>`;
+    ${recent.length ? recent.map((t) => txRow(t, { date: true })).join('') : empty('Операций пока нет. Нажмите «+».')}</section>`;
     },
     goals: () => {
       const gs = [...x.env.values()].filter((e) => (e.type === 'goal' || e.type === 'reserve') && e.target && !e.archived);
@@ -771,7 +774,7 @@ function renderQuestions() {
     <p class="q-text">${esc(t.q)}</p>
     ${t.a ? `<p class="q-ans">Ответ: ${esc(t.a)}</p>` : `<form data-form="answer" data-id="${esc(t.id)}"><textarea name="a" rows="2" required placeholder="Что это было?"></textarea><button class="btn primary small" type="submit">Ответить</button></form>`}
   </section>`;
-  return `${open.length ? open.map(item).join('') : '<p class="muted center">Открытых вопросов нет.</p>'}
+  return `${open.length ? open.map(item).join('') : empty('Открытых вопросов нет.', 'idle')}
   ${done.length ? `<h3 class="sec">Отвеченные</h3>${done.map(item).join('')}` : ''}`;
 }
 
@@ -806,6 +809,8 @@ function renderSettings() {
   <section class="card">
     <h3>Тема</h3>
     <div class="chips">${[['auto', 'Как в системе'], ['dark', 'Тёмная'], ['light', 'Светлая']].map(([k, n]) => `<button class="chip ${th === k ? 'on' : ''}" data-act="theme" data-k="${k}">${n}</button>`).join('')}</div>
+    <h3>Буся ${H('Маскот: встречает на входе, реагирует на сохранение и ошибки, ждёт на пустых экранах. Настройка этого браузера.')}</h3>
+    <div class="chips">${[['on', 'Показывать'], ['off', 'Скрыть']].map(([k, n]) => `<button class="chip ${(B.enabled() ? 'on' : 'off') === k ? 'on' : ''}" data-act="busya" data-k="${k}">${n}</button>`).join('')}</div>
     <h3>Анимации ${matchMedia('(prefers-reduced-motion: reduce)').matches ? H('Система просит уменьшить движение, поэтому «Как в системе» = без анимаций.') : ''}</h3>
     <div class="chips">${[['auto', 'Как в системе'], ['on', 'Всегда'], ['off', 'Выключены']].map(([k, n]) => `<button class="chip ${(localStorage.getItem('pocket.motion') || 'auto') === k ? 'on' : ''}" data-act="motion" data-k="${k}">${n}</button>`).join('')}</div>
   </section>
@@ -1190,6 +1195,11 @@ function onClick(e) {
   if (act.startsWith('cfg-')) return cfgAction(act, b);
   if (act === 'loan' || act.startsWith('loan-')) return loanAction(act, b);
   if (act === 'debt-open') return debtSheet(b.dataset.id);
+  if (act === 'busya') {
+    B.setEnabled(b.dataset.k === 'on');
+    if (b.dataset.k === 'on') setTimeout(() => B.react('hello'), 100);
+    return rerender();
+  }
   if (act === 'qr') {
     readSheetSafe();
     S.returnTx = { ...sheetState };
@@ -1569,6 +1579,7 @@ async function onSubmit(e) {
     const v = V.load();
     try {
       f.querySelector('button[type=submit]').disabled = true;
+      $('.lock-busya')?._busya?.play('work');
       const token = await V.open(v, fd.get('pin'));
       start(new Repo({ ...v.meta, token }));
     } catch (err) {
@@ -1636,6 +1647,7 @@ async function onSubmit(e) {
       }
       S.queued = false;
       await saveTx(clean, orig);
+      if (!orig && clean.type === 'income' && clean.amount >= (S.config.period_income_min || 20000)) setTimeout(B.runAcross, 400);
       closeSheet();
       toast(S.offline ? 'Сохранено на устройстве — отправлю, когда появится сеть' : orig ? 'Сохранено' : 'Добавлено');
       rerender();
@@ -2087,7 +2099,7 @@ function renderLoans() {
       ${c.balance > 0 ? `<div class="muted small">Ещё переплата процентами: <b class="neg">${fmt(c.interestFuture)}</b> · осталось платежей: ${c.monthsLeft}</div>` : ''}
       ${c.balance > 0 && l.rate ? (() => { const d = C.loanToday(S.config, l, tx); return `<div class="muted small">Сегодня набежало <b>${fmt(d.accrued)}</b> · +${fmt(d.daily)} в день</div>`; })() : ''}
     </button>`;
-  }).join('') || '<p class="muted center">Кредитов нет.</p>'}
+  }).join('') || empty('Кредитов нет.', 'idle')}
   <div class="toolbar"><button class="btn" data-act="loan-new">+ Добавить кредит</button></div>
   ${peopleCard(tx)}
   ${loans.some((l) => l.archived) ? `<details class="card"><summary>Архив</summary>${loans.filter((l) => l.archived).map((l) => `<button class="cfg-link" data-act="loan" data-id="${esc(l.id)}"><span>${esc(l.name)}</span><span class="muted small">${esc(l.bank || '')}</span><span class="chev">›</span></button>`).join('')}</details>` : ''}`;
@@ -2581,7 +2593,7 @@ function renderCat() {
   <section class="card"><h3>По месяцам</h3><div class="colbox" id="cat-month"></div><p class="muted small" id="cat-avg"></p></section>
   ${places.length ? `<section class="card"><h3>Где</h3>${places.map((p) => `<button class="place" data-act="place" data-q="${esc(p.key)}"><span>${esc(p.name)}</span><span class="muted small">${p.count} раз</span><b>${fmt(p.total)}</b></button>`).join('')}</section>` : ''}
   <section class="card"><div class="h3row"><h3>Операции</h3><button class="btn link" data-act="cat-ops">Все</button></div>
-    ${inR.length ? C.sortTx(inR).reverse().slice(0, 30).map((t) => txRow(t, { date: true })).join('') : '<p class="muted small">За период операций нет.</p>'}</section>`;
+    ${inR.length ? C.sortTx(inR).reverse().slice(0, 30).map((t) => txRow(t, { date: true })).join('') : empty('За период операций нет.')}</section>`;
 }
 
 function mountCat() {
@@ -2765,7 +2777,7 @@ function renderPlans() {
     const done = items.filter((i) => i.done).length;
     return `<button class="card plan-card" data-act="plan" data-date="${d}"><div class="h3row"><h3>${esc(p.title || 'План')} · ${C.fmtDate(d)}</h3><span class="muted small">${done}/${items.length}</span></div>
       <span class="muted small">${p.income ? `доход ${fmt(p.income)} · ` : ''}распределено ${fmt(items.reduce((s, i) => s + i.amount, 0))}</span></button>`;
-  }).join('') : '<p class="muted center">Планов пока нет.</p>'}`;
+  }).join('') : empty('Планов пока нет. План появится, когда его составит ассистент на доход, или нажмите «Новый план».')}`;
 }
 
 function renderPlan() {
@@ -3511,7 +3523,7 @@ function anomalyCard(limit = 3) {
   const list = C.anomalies(S.config, C.toBase(S.config, allTx(), S.rates)).filter((a) => !dis.has(a.id));
   if (!list.length) return '';
   const shown = limit ? list.slice(0, limit) : list;
-  return `<section class="card notice"><h3>Подсказки ${H('Что выбивается из обычного: рост категории, крупные траты, новые регулярные платежи, изменение цены подписки, возможные дубли. × — скрыть подсказку.')}</h3>
+  return `<section class="card notice">${busya('check', 'peek')}<h3>Подсказки ${H('Что выбивается из обычного: рост категории, крупные траты, новые регулярные платежи, изменение цены подписки, возможные дубли. × — скрыть подсказку.')}</h3>
     ${shown.map((a) => `<div class="anom k-${a.kind}"><button class="anom-b" data-act="anom" data-kind="${a.kind}" data-tx="${esc(a.tx || '')}" data-cat="${esc(a.cat || '')}"><b>${esc(a.title)}</b><span class="muted small">${esc(a.text)}</span></button><button class="icon-btn sm" data-act="anom-x" data-id="${esc(a.id)}" aria-label="Скрыть">${I('x')}</button></div>`).join('')}
     ${limit && list.length > limit ? `<button class="btn link" data-act="anom-all">Ещё ${list.length - limit}</button>` : ''}
   </section>`;
