@@ -75,7 +75,7 @@ export function index(config) {
   for (const a of config.accounts) {
     const id = unallocId(a.id);
     if (!a.default_envelope && !env.has(id)) {
-      env.set(id, { id, name: 'Нераспределено', account: a.id, type: 'unalloc', virtual: true });
+      env.set(id, { id, name: 'Нераспределено', icon: '📥', account: a.id, type: 'unalloc', virtual: true });
     }
   }
   const cat = new Map(config.categories.map((c) => [c.id, c]));
