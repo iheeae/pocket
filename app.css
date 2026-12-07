@@ -606,3 +606,32 @@ ul.changes .ch-del { color: var(--neg); }
 .anom-b { flex: 1; display: flex; flex-direction: column; gap: 2px; padding: 9px 0; border: 0; background: none; color: inherit; text-align: left; cursor: pointer; font: inherit; }
 .anom-b b { font-size: 14px; font-weight: 600; }
 .anom.k-dup .anom-b b, .anom.k-grow .anom-b b { color: var(--warn, #e0a43a); }
+.home-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.home-row .check { margin: 0; }
+
+/* ================= Выпадающие списки ================= */
+.dd-wrap { position: relative; display: block; min-width: 0; }
+select.dd-native { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; pointer-events: none; }
+.dd { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 46px; padding: 11px 12px 11px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface-2); color: var(--text); font-size: 16px; text-align: left; cursor: pointer; transition: border-color .15s ease, box-shadow .15s ease, background-color .15s ease; }
+.dd:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.dd:focus-visible, .dd.open { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+.dd:disabled { opacity: .55; cursor: default; }
+.dd-v { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dd-chev { width: 8px; height: 8px; margin: -4px 2px 0 0; border-right: 2px solid var(--text-2); border-bottom: 2px solid var(--text-2); transform: rotate(45deg); transition: transform .18s ease, margin .18s ease; flex: none; }
+.dd.open .dd-chev { transform: rotate(-135deg); margin-top: 4px; }
+.dd-pop { position: fixed; z-index: 60; overflow-y: auto; overscroll-behavior: contain; padding: 6px; border-radius: 14px; background: var(--surface); border: 1px solid var(--line); box-shadow: 0 16px 40px rgb(0 0 0 / .35), 0 2px 6px rgb(0 0 0 / .2); opacity: 0; transform: translateY(-4px) scale(.98); transform-origin: top; transition: opacity .12s ease, transform .12s ease; }
+.dd-pop.show { opacity: 1; transform: none; }
+.dd-o { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; padding: 9px 12px; border: 0; border-radius: 10px; background: none; color: var(--text); font-size: 15px; text-align: left; cursor: pointer; }
+.dd-o span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dd-o.act { background: var(--surface-2); }
+.dd-o.cur { color: var(--accent); font-weight: 600; }
+.dd-o:disabled { opacity: .45; cursor: default; }
+.dd-ok { width: 6px; height: 11px; margin: -3px 3px 0 0; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(45deg); flex: none; }
+.dd-g { padding: 10px 12px 4px; font-size: 12px; font-weight: 600; color: var(--text-2); letter-spacing: .02em; }
+.dd-g:first-child { padding-top: 4px; }
+@media (hover: none) { .dd-o { min-height: 46px; font-size: 16px; } }
+/* компактные варианты */
+.repf .dd-wrap { flex: 1 1 130px; }
+.repf .dd { min-height: 0; padding: 7px 12px; font-size: 14px; border-radius: 999px; }
+.split-row .dd { min-height: 0; padding: 9px 10px; }
+.tiers .dd { min-height: 0; padding: 8px 10px; }

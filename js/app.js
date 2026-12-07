@@ -3,9 +3,10 @@ import { Repo, ApiError } from './gh.js';
 import * as V from './vault.js';
 import { $, $$, esc, toast, download, parseAmount, openSheet, closeSheet } from './ui.js';
 import { makeXlsx } from './xlsx.js';
+import './dropdown.js';
 import { barsHTML, applyWidths, columnsSVG, attachTooltip, lineSVG, attachLineTooltip, barsSVG, legendHTML, calendarHTML } from './charts.js';
 
-const APP_VERSION = '1.9.0';
+const APP_VERSION = '1.10.0';
 const LOCK_AFTER_MS = 5 * 60 * 1000;
 
 // Защита от встраивания в чужие страницы.
@@ -136,24 +137,26 @@ function shell(on) {
   $('#hdr-actions').hidden = !on;
 }
 
-function showSetup(err = '') {
+function showSetup(err = '', fresh = false) {
   shell(false);
   $('#title').textContent = 'Подключение';
   $('#main').innerHTML = `
   <form class="card auth" data-form="setup" autocomplete="off">
     <p class="muted">Приватный репозиторий GitHub ${H('Нужен fine-grained токен с доступом только к этому репозиторию и правом Contents: Read and write. Пошаговая инструкция — в README проекта.')}</p>
     <div class="row2">
-      <label>Владелец<input name="owner" value="${esc(localStorage.getItem('pocket.owner') || '')}" placeholder="логин GitHub" required autocapitalize="off"></label>
-      <label>Репозиторий<input name="repo" value="${esc(localStorage.getItem('pocket.repo') || '')}" placeholder="finance" required autocapitalize="off"></label>
+      <label>Владелец<input name="owner" value="${esc(fresh ? '' : localStorage.getItem('pocket.owner') || '')}" placeholder="логин GitHub" required autocapitalize="off"></label>
+      <label>Репозиторий<input name="repo" value="${esc(fresh ? '' : localStorage.getItem('pocket.repo') || '')}" placeholder="finance" required autocapitalize="off"></label>
     </div>
     <details class="adv"><summary class="muted small">Дополнительно</summary>
       <label>Ветка<input name="branch" value="" placeholder="основная ветка репозитория" autocapitalize="off"></label>
+      <label><span class="lt">Название ${H('Как подписать это хранилище в списке, если их несколько: «Личное», «Семья», «Работа».')}</span><input name="label" maxlength="30" placeholder="Личное"></label>
     </details>
     <label>Токен<input name="token" type="password" required placeholder="github_pat_…" autocomplete="off"></label>
     <label><span class="lt">PIN или пароль ${H('Токен хранится только в этом браузере, зашифрованный PIN. Минимум 6 символов.')}</span><input name="pin" type="password" required minlength="6" inputmode="numeric" autocomplete="new-password"></label>
     <label>Ещё раз<input name="pin2" type="password" required minlength="6" inputmode="numeric" autocomplete="new-password"></label>
     ${err ? `<p class="err">${esc(err)}</p>` : ''}
     <button class="btn primary" type="submit">Подключить</button>
+    ${V.extras().length && !V.load() ? '<button class="btn link" type="button" data-act="vault-cancel">Отмена</button>' : ''}
   </form>`;
 }
 
@@ -163,6 +166,7 @@ function showLock(msg = '') {
   $('#main').innerHTML = `
   <form class="card auth lock" data-form="unlock" autocomplete="off">
     <div class="lock-ico" aria-hidden="true">${I('pocket')}</div>
+    ${V.extras().length ? `<p class="center small"><b>${esc(V.label(V.load()))}</b></p><div class="chips center">${V.extras().map((x, i) => `<button type="button" class="chip" data-act="vault-use" data-i="${i}">${esc(V.label(x))}</button>`).join('')}</div>` : ''}
     <label>PIN<input name="pin" type="password" inputmode="numeric" required autofocus autocomplete="current-password"></label>
     ${msg ? `<p class="err">${esc(msg)}</p>` : ''}
     <button class="btn primary" type="submit">Открыть</button>
@@ -243,7 +247,7 @@ function fail(e) {
 
 // ---------- навигация ----------
 
-const TITLES = { home: 'Обзор', ops: 'Операции', env: 'Конверты', rep: 'Отчёты', q: 'Вопросы', set: 'Настройки', 'cfg-cat': 'Категории', 'cfg-env': 'Конверты и цели', 'cfg-acc': 'Счета', 'cfg-open': 'Входящие остатки', 'cfg-gen': 'Общие', loans: 'Долги', loan: 'Кредит', cat: 'Категория', plans: 'Планы', plan: 'План', 'cfg-rec': 'Регулярные платежи', 'lst-rules': 'Правила категорий', 'lst-tpl': 'Шаблоны', log: 'Журнал изменений' };
+const TITLES = { home: 'Обзор', ops: 'Операции', env: 'Конверты', rep: 'Отчёты', q: 'Вопросы', set: 'Настройки', 'cfg-cat': 'Категории', 'cfg-env': 'Конверты и цели', 'cfg-acc': 'Счета', 'cfg-open': 'Входящие остатки', 'cfg-gen': 'Общие', loans: 'Долги', loan: 'Кредит', cat: 'Категория', plans: 'Планы', plan: 'План', 'cfg-rec': 'Регулярные платежи', 'lst-rules': 'Правила категорий', 'lst-tpl': 'Шаблоны', log: 'Журнал изменений', 'cfg-home': 'Главный экран' };
 
 function go(view) {
   if (!S.repo) return;
@@ -254,7 +258,7 @@ function go(view) {
   S.view = view;
   $('#title').textContent = TITLES[view];
   $$('#nav [data-view]').forEach((b) => b.classList.toggle('on', b.dataset.view === view));
-  const r = { home: renderHome, ops: renderOps, env: renderEnv, rep: renderReports, q: renderQuestions, set: renderSettings, 'cfg-cat': renderCfgCat, 'cfg-env': renderCfgEnv, 'cfg-acc': renderCfgAcc, 'cfg-open': renderCfgOpen, 'cfg-gen': renderCfgGen, loans: renderLoans, loan: renderLoan, cat: renderCat, plans: renderPlans, plan: renderPlan, 'cfg-rec': renderCfgRec, 'lst-rules': () => renderLst('rules'), 'lst-tpl': () => renderLst('templates'), log: renderLog }[view];
+  const r = { home: renderHome, ops: renderOps, env: renderEnv, rep: renderReports, q: renderQuestions, set: renderSettings, 'cfg-cat': renderCfgCat, 'cfg-env': renderCfgEnv, 'cfg-acc': renderCfgAcc, 'cfg-open': renderCfgOpen, 'cfg-gen': renderCfgGen, loans: renderLoans, loan: renderLoan, cat: renderCat, plans: renderPlans, plan: renderPlan, 'cfg-rec': renderCfgRec, 'lst-rules': () => renderLst('rules'), 'lst-tpl': () => renderLst('templates'), log: renderLog, 'cfg-home': renderCfgHome }[view];
   const main = $('#main');
   main.classList.remove('enter');
   main.innerHTML = r();
@@ -363,15 +367,43 @@ function envRows(envs, R, st, editable = false) {
 
 function renderHome() {
   const tx = allTx();
+  const bt = C.toBase(S.config, tx, S.rates);
   const R = C.compute(S.config, tx, { rates: S.rates });
   const x = ix();
   const ps = C.periodStart(S.config, tx);
-  const t = C.totals(C.toBase(S.config, tx, S.rates), ps, C.today());
-  const ds = C.debtStatus(S.config, C.toBase(S.config, tx, S.rates));
+  const t = C.totals(bt, ps, C.today());
+  const ds = C.debtStatus(S.config, bt);
   const qs = tx.filter((t) => t.q && !t.a);
   const nz = (e) => Math.abs(R.budget[e.id] || 0) >= 1;
-  const spend = [...x.env.values()].filter((e) => (e.type === 'period' && (!e.archived || nz(e))) || (e.type === 'unalloc' && nz(e)));
-  const recent = C.sortTx(tx).reverse().slice(0, 6);
+
+  const block = {
+    notice: () => anomalyCard(3),
+    settle: () => (R.settle.length ? `<section class="card">
+    <h3>Перевести между счетами ${H('Трата прошла с одного счёта, а её конверт — на другом. Перевод выровняет деньги и конверты.')}</h3>
+    ${R.settle.map((s, i) => `<div class="settle"><span>${esc(x.acc.get(s.from)?.name)} → ${esc(x.acc.get(s.to)?.name)}</span><b>${fmt(s.amount)}</b><button class="btn small" data-act="settle" data-i="${i}">Готово</button></div>`).join('')}
+  </section>` : ''),
+    interest: () => interestCard(),
+    plan: () => planCard(),
+    envs: () => {
+      const spend = [...x.env.values()].filter((e) => (e.type === 'period' && (!e.archived || nz(e))) || (e.type === 'unalloc' && nz(e)));
+      return spend.length ? `<section class="card"><h3>Можно тратить</h3>${envRows(spend, R, C.envelopeStatus(S.config, tx))}</section>` : '';
+    },
+    upcoming: () => upcomingCard(),
+    spend: () => `<section class="card"><h3>Траты периода</h3>${barsHTML(C.spendByCategory(S.config, bt, ps, C.today()), fmt)}</section>`,
+    recent: () => {
+      const recent = C.sortTx(tx).reverse().slice(0, 6);
+      return `<section class="card"><div class="h3row"><h3>Последние операции</h3><button class="btn link" data-act="nav" data-view="ops">Все</button></div>
+    ${recent.length ? recent.map((t) => txRow(t, { date: true })).join('') : '<p class="muted">Операций пока нет. Нажмите «+».</p>'}</section>`;
+    },
+    goals: () => {
+      const gs = [...x.env.values()].filter((e) => (e.type === 'goal' || e.type === 'reserve') && e.target && !e.archived);
+      return gs.length ? `<section class="card"><div class="h3row"><h3>Цели и подушка</h3><button class="btn link" data-act="nav" data-view="env">Конверты</button></div>${envRows(gs, R, C.envelopeStatus(S.config, tx))}</section>` : '';
+    },
+    debts: () => ((S.config.debts || []).length ? peopleCard(tx) : ''),
+    forecast: () => forecastCard(),
+    accounts: () => `<section class="card"><div class="h3row"><h3>Счета</h3><button class="btn link" data-act="nav" data-view="env">Конверты</button></div>
+      ${S.config.accounts.filter((a) => !a.archived || R.money[a.id]).map((a) => `<div class="settle"><span>${esc(withIco(a))}</span><b>${fmtA(R.money[a.id] || 0, a.id)}</b></div>`).join('')}</section>`,
+  };
 
   return `
   <section class="hero">
@@ -380,33 +412,38 @@ function renderHome() {
     <div class="sub">Период с ${C.fmtDate(ps)}: потрачено <b>${fmt(t.expense)}</b>${t.income ? ` · пришло <b>${fmt(t.income)}</b>` : ''}</div>
     ${ds.owedToMe || ds.iOwe ? `<button class="sub link-sub" data-act="nav" data-view="loans">${ds.owedToMe ? `мне должны <b>${fmt(ds.owedToMe)}</b>` : ''}${ds.owedToMe && ds.iOwe ? ' · ' : ''}${ds.iOwe ? `я должен <b>${fmt(ds.iOwe)}</b>` : ''}</button>` : ''}
   </section>
-
   ${qs.length ? `<button class="card alert" data-act="nav" data-view="q"><span class="badge warn">?</span> Есть вопросы по операциям: <b>${qs.length}</b></button>` : ''}
-  ${anomalyCard(3)}
+  ${homeOrder().filter((b) => b.on).map((b) => block[b.id]?.() || '').join('')}
+  <div class="center no-print"><button class="btn link small" data-act="nav" data-view="cfg-home">Настроить экран</button></div>`;
+}
 
-  ${R.settle.length ? `<section class="card">
-    <h3>Перевести между счетами ${H('Трата прошла с одного счёта, а её конверт — на другом. Перевод выровняет деньги и конверты.')}</h3>
-    ${R.settle.map((s, i) => `<div class="settle"><span>${esc(x.acc.get(s.from)?.name)} → ${esc(x.acc.get(s.to)?.name)}</span><b>${fmt(s.amount)}</b><button class="btn small" data-act="settle" data-i="${i}">Готово</button></div>`).join('')}
-  </section>` : ''}
+// ---------- главный экран: блоки ----------
+const HOME_BLOCKS = [
+  ['notice', 'Заметил', true], ['settle', 'Перевести между счетами', true], ['interest', 'Проценты по расчёту', true], ['plan', 'План распределения', true],
+  ['envs', 'Можно тратить', true], ['upcoming', 'Ближайшие платежи', true], ['spend', 'Траты периода', true], ['recent', 'Последние операции', true],
+  ['goals', 'Цели и подушка', false], ['debts', 'Долги людей', false], ['forecast', 'Прогноз денег', false], ['accounts', 'Счета', false],
+];
+function homeOrder() {
+  const saved = S.config.ui?.home || [];
+  const known = new Map(HOME_BLOCKS.map(([id, name, on]) => [id, { id, name, on }]));
+  const out = saved.filter((b) => known.has(b.id)).map((b) => ({ ...known.get(b.id), on: !!b.on }));
+  for (const [id] of HOME_BLOCKS) if (!out.some((b) => b.id === id)) out.push({ ...known.get(id) });
+  return out;
+}
 
-
-  ${interestCard()}
-  ${planCard()}
-  <section class="card">
-    <h3>Можно тратить</h3>
-    ${envRows(spend, R, C.envelopeStatus(S.config, tx))}
-  </section>
-  ${upcomingCard()}
-
-  <section class="card">
-    <h3>Траты периода</h3>
-    ${barsHTML(C.spendByCategory(S.config, tx, ps, C.today()), fmt)}
-  </section>
-
-  <section class="card">
-    <div class="h3row"><h3>Последние операции</h3><button class="btn link" data-act="nav" data-view="ops">Все</button></div>
-    ${recent.length ? recent.map((t) => txRow(t, { date: true })).join('') : '<p class="muted">Операций пока нет. Нажмите «+».</p>'}
+function renderCfgHome() {
+  const list = homeOrder();
+  return `${back}<section class="card"><h3>Главный экран ${H('Какие блоки показывать на обзоре и в каком порядке. «Всего денег» и вопросы по операциям показываются всегда. Настройка общая для всех устройств.')}</h3>
+    ${list.map((b, i) => `<div class="home-row"><label class="check"><input type="checkbox" data-act="home-on" data-id="${b.id}" ${b.on ? 'checked' : ''}> ${esc(b.name)}</label><span class="mv"><button class="icon-btn sm" data-act="home-mv" data-id="${b.id}" data-dir="-1" ${i === 0 ? 'disabled' : ''} aria-label="Выше">${I('up')}</button><button class="icon-btn sm" data-act="home-mv" data-id="${b.id}" data-dir="1" ${i === list.length - 1 ? 'disabled' : ''} aria-label="Ниже">${I('down')}</button></span></div>`).join('')}
+    <div class="toolbar"><button class="btn link" data-act="home-reset">Порядок по умолчанию</button></div>
   </section>`;
+}
+
+function saveHome(list, msg) {
+  return busy(async () => {
+    await saveConfig((d) => ({ ...d, ui: { ...(d.ui || {}), home: list ? list.map((b) => ({ id: b.id, on: !!b.on })) : undefined } }), `главный экран: ${msg}`);
+    rerender();
+  });
 }
 
 function renderOps() {
@@ -541,16 +578,19 @@ function renderSettings() {
     ${ref('lst-rules', 'Правила категорий', (S.config.rules || []).length)}
     ${ref('lst-tpl', 'Шаблоны', (S.config.templates || []).length)}
     ${ref('cfg-open', 'Входящие остатки', S.config.opening?.date ? 'с ' + C.fmtDate(S.config.opening.date) : '')}
+    ${ref('cfg-home', 'Главный экран', '')}
     ${ref('cfg-gen', 'Общие', '')}
   </section>
   <section class="card">
-    <h3>Репозиторий</h3>
-    <p>${esc(S.repo.owner)}/${esc(S.repo.repo)} · ветка ${esc(S.repo.branch)}</p>
+    <h3>Репозиторий ${H('Можно подключить несколько хранилищ (личное, семейное, рабочее) — у каждого свой токен и свой PIN. Переключение — здесь или на экране входа.')}</h3>
+    <p>${V.load()?.meta?.label ? `<b>${esc(V.load().meta.label)}</b> · ` : ''}${esc(S.repo.owner)}/${esc(S.repo.repo)} · ветка ${esc(S.repo.branch)}</p>
+    ${V.extras().map((x, i) => `<div class="cfg-link"><span>${esc(V.label(x))}</span><span class="row-btns"><button class="btn small" data-act="vault-use" data-i="${i}">Открыть</button><button class="btn small danger" data-act="vault-drop" data-i="${i}">Убрать</button></span></div>`).join('')}
     <p class="muted small">Операций: ${allTx().length} · файлов по месяцам: ${Object.keys(S.months).length}</p>
     <button class="btn" data-act="refresh">Обновить данные</button>
     <button class="btn" data-act="backup">Резервная копия (JSON)</button>
     <button class="btn" data-act="paste-tx">Вставить операции</button>
     <button class="btn" data-act="nav" data-view="log">Журнал изменений</button>
+    <button class="btn" data-act="vault-add">+ Ещё хранилище</button>
   </section>
   <section class="card">
     <h3>Тема</h3>
@@ -903,6 +943,38 @@ function onClick(e) {
   if (act.startsWith('cfg-')) return cfgAction(act, b);
   if (act === 'loan' || act.startsWith('loan-')) return loanAction(act, b);
   if (act === 'debt-open') return debtSheet(b.dataset.id);
+  if (act === 'vault-add') {
+    V.park();
+    lock();
+    return showSetup('', true);
+  }
+  if (act === 'vault-cancel') {
+    V.unpark();
+    return showLock();
+  }
+  if (act === 'vault-use') {
+    V.activate(+b.dataset.i);
+    return lock();
+  }
+  if (act === 'vault-drop') {
+    if (!confirmDel(b)) return;
+    V.dropExtra(+b.dataset.i);
+    return rerender();
+  }
+  if (act === 'home-on') {
+    const list = homeOrder();
+    const it = list.find((x) => x.id === b.dataset.id);
+    it.on = b.checked;
+    return saveHome(list, `${it.name} ${it.on ? 'показан' : 'скрыт'}`);
+  }
+  if (act === 'home-mv') {
+    const list = homeOrder();
+    const i = list.findIndex((x) => x.id === b.dataset.id), j = i + +b.dataset.dir;
+    if (j < 0 || j >= list.length) return;
+    [list[i], list[j]] = [list[j], list[i]];
+    return saveHome(list, `порядок: ${list[j].name}`);
+  }
+  if (act === 'home-reset') return saveHome(null, 'по умолчанию');
   if (act === 'reptab') { S.repTab = b.dataset.k; return go('rep'); }
   if (act === 'pv-by') { S.pvBy = b.dataset.k; return rerender(); }
   if (act === 'pv-kind') { S.pvKind = b.dataset.k; return rerender(); }
@@ -1094,7 +1166,8 @@ function onClick(e) {
       }
       V.wipe();
       lock();
-      showSetup();
+      if (V.unpark()) showLock();
+      else showSetup();
       break;
   }
 }
@@ -1201,7 +1274,7 @@ async function onSubmit(e) {
 
   if (kind === 'setup') {
     if (fd.get('pin') !== fd.get('pin2')) return showSetup('PIN не совпадает');
-    const meta = { owner: fd.get('owner').trim(), repo: fd.get('repo').trim(), branch: (fd.get('branch') || '').trim() };
+    const meta = { owner: fd.get('owner').trim(), repo: fd.get('repo').trim(), branch: (fd.get('branch') || '').trim(), ...((fd.get('label') || '').trim() ? { label: fd.get('label').trim() } : {}) };
     const repo = new Repo({ ...meta, token: fd.get('token').trim() });
     try {
       f.querySelector('button[type=submit]').disabled = true;

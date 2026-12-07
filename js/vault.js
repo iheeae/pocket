@@ -52,3 +52,58 @@ export async function open(blob, pin) {
 export function wipe() {
   localStorage.removeItem(KEY);
 }
+
+// ---------- несколько хранилищ ----------
+// Активное — в KEY; остальные лежат в EXTRA, каждое зашифровано своим PIN. Переключение — обмен местами.
+const EXTRA = 'pocket.vaults.extra';
+
+export const label = (blob) => blob?.meta?.label || `${blob?.meta?.owner}/${blob?.meta?.repo}`;
+
+export function extras() {
+  try {
+    return JSON.parse(localStorage.getItem(EXTRA) || '[]');
+  } catch {
+    return [];
+  }
+}
+
+function saveExtras(list) {
+  if (list.length) localStorage.setItem(EXTRA, JSON.stringify(list));
+  else localStorage.removeItem(EXTRA);
+}
+
+// убрать активное хранилище в запас (перед подключением нового)
+export function park() {
+  const cur = load();
+  if (!cur) return;
+  saveExtras([...extras().filter((x) => label(x) !== label(cur)), cur]);
+  localStorage.removeItem(KEY);
+}
+
+// сделать i-е запасное активным, текущее — в запас
+export function activate(i) {
+  const list = extras();
+  const next = list[i];
+  if (!next) return null;
+  const cur = load();
+  list.splice(i, 1);
+  if (cur) list.push(cur);
+  saveExtras(list);
+  localStorage.setItem(KEY, JSON.stringify(next));
+  return next;
+}
+
+export function dropExtra(i) {
+  const list = extras();
+  list.splice(i, 1);
+  saveExtras(list);
+}
+
+// вернуть последнее запасное, если подключение нового отменили
+export function unpark() {
+  const list = extras();
+  if (load() || !list.length) return false;
+  localStorage.setItem(KEY, JSON.stringify(list.pop()));
+  saveExtras(list);
+  return true;
+}
