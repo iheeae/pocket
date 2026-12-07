@@ -447,3 +447,9 @@ details > *:not(summary) { animation: fadeUp .25s var(--ease-out) both; }
 fieldset.intr { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px 2px; margin: 0 0 10px; }
 fieldset.intr legend { padding: 0 6px; font-size: 13px; color: var(--text-2); }
 input:disabled { opacity: .6; }
+.tiers { background: var(--surface-2); border-radius: 12px; padding: 10px; margin-bottom: 10px; }
+.tier-row { display: grid; grid-template-columns: auto 1fr auto 70px auto 32px; gap: 6px; align-items: center; margin-bottom: 6px; font-size: 14px; color: var(--text-2); }
+.tier-row input { padding: 8px 10px; }
+.tier-row input[readonly] { opacity: .6; }
+.chk-list { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 4px 0 6px; }
+.chk-list .check { margin: 0; }

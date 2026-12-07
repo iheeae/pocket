@@ -5,7 +5,7 @@ import { $, $$, esc, toast, download, parseAmount, openSheet, closeSheet } from 
 import { makeXlsx } from './xlsx.js';
 import { barsHTML, applyWidths, columnsSVG, attachTooltip, lineSVG, attachLineTooltip, barsSVG, legendHTML, calendarHTML } from './charts.js';
 
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 const LOCK_AFTER_MS = 5 * 60 * 1000;
 
 // Защита от встраивания в чужие страницы.
@@ -704,6 +704,16 @@ function onClick(e) {
     S.returnTx = null;
     return drawSheet();
   }
+  if (act === 'tier-add' || act === 'tier-del') {
+    const f = b.closest('form');
+    const over = readAccForm(f);
+    if (act === 'tier-add') {
+      const last = over.tiers[over.tiers.length - 1] || { from: 0, rate: 0 };
+      over.tiers.push({ from: (last.from || 0) + 20000, rate: last.rate || 0 });
+    } else over.tiers.splice(+b.dataset.i, 1);
+    over._keepTiers = true;
+    return cfgSheet('acc', f.dataset.id || null, null, over);
+  }
   if (act.startsWith('cfg-')) return cfgAction(act, b);
   if (act === 'loan' || act.startsWith('loan-')) return loanAction(act, b);
   if (act === 'plan' || act.startsWith('plan-')) return planAction(act, b);
@@ -885,13 +895,7 @@ function readSheetSafe() {
 function onChange(e) {
   if (e.target.matches('[data-acc-redraw]')) {
     const f = e.target.form;
-    const fd = new FormData(f);
-    const id = f.dataset.id || null;
-    const base = S.config.accounts.find((a) => a.id === id) || {};
-    const over = { ...base };
-    for (const k of ['name', 'kind', 'rate', 'accrual', 'payout', 'payout_day', 'interest_from', 'note', 'icon']) if (fd.has(k)) over[k] = fd.get(k);
-    over.interest_auto = !!fd.get('interest_auto');
-    cfgSheet('acc', id, null, over);
+    cfgSheet('acc', f.dataset.id || null, null, readAccForm(f));
     return;
   }
   if (e.target.matches('[data-plan-kind]')) {
@@ -1274,7 +1278,7 @@ function cfgSheet(kind, id, sub, override) {
       <label>Название<input name="name" value="${esc(item.name || '')}" required maxlength="40"></label></div>
       <div class="row2">
         <label>Вид<select name="kind">${Object.entries(KIND_NAMES).map(([k, n]) => `<option value="${k}" ${item.kind === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
-        <label>Ставка, % годовых<input name="rate" inputmode="decimal" value="${item.rate ?? ''}" placeholder="нет"></label>
+        ${item.tiered ? '<label>Ставка<input disabled value="по ступеням"></label>' : `<label>Ставка, % годовых<input name="rate" inputmode="decimal" value="${item.rate ?? ''}" placeholder="нет"></label>`}
       </div>
       <fieldset class="intr"><legend>Проценты</legend>
         <label>Начисляются<select name="accrual" data-acc-redraw>${Object.entries(ACCRUAL_NAMES).map(([k, n]) => `<option value="${k}" ${(item.accrual || '') === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
@@ -1282,6 +1286,8 @@ function cfgSheet(kind, id, sub, override) {
           <label>Выплата<select name="payout" data-acc-redraw><option value="monthly" ${item.payout !== 'daily' ? 'selected' : ''}>раз в месяц</option><option value="daily" ${item.payout === 'daily' ? 'selected' : ''}>каждый день</option></select></label>
           ${item.payout === 'daily' ? '<label>Число выплаты<input disabled value="каждый день"></label>' : `<label>Число выплаты<input name="payout_day" inputmode="numeric" value="${item.payout_day ?? ''}" placeholder="например, 1"></label>`}
         </div>
+        <label class="check"><input type="checkbox" name="tiered" data-acc-redraw ${item.tiered ? 'checked' : ''}> Ставка зависит от трат за месяц (ступени)</label>
+        ${item.tiered ? tiersHTML(item) : ''}
         <label>Считать проценты с даты<input type="date" name="interest_from" value="${esc(item.interest_from || '')}"></label>
         <label class="check"><input type="checkbox" name="interest_auto" ${item.interest_auto ? 'checked' : ''}> Записывать проценты сами, без подтверждения</label>
         <p class="muted small">Ежедневный остаток — процент на остаток каждого дня. Минимальный — на наименьший остаток на начало дня за расчётный период (от прошлой выплаты до дня перед следующей): снял деньги — база уменьшилась на весь период. При ежедневной выплате проценты капитализируются, в учёт пишутся одной суммой за месяц.</p>
@@ -1335,12 +1341,19 @@ async function submitCfg(f) {
     opt('note', (fd.get('note') || '').trim());
   } else {
     patch.kind = fd.get('kind');
-    opt('rate', num(fd.get('rate')));
+    if (fd.has('rate')) opt('rate', num(fd.get('rate')));
     opt('accrual', fd.get('accrual'));
     opt('payout', fd.get('accrual') ? fd.get('payout') : undefined);
     opt('payout_day', fd.get('payout') === 'monthly' && fd.get('accrual') ? Math.max(1, Math.min(31, parseInt(fd.get('payout_day'), 10) || 0)) || undefined : undefined);
     opt('interest_from', fd.get('interest_from'));
     patch.interest_auto = fd.get('interest_auto') ? true : undefined;
+    const af = readAccForm(f);
+    patch.tiered = af.tiered ? true : undefined;
+    patch.tiers = af.tiered ? af.tiers : undefined;
+    patch.tier_basis = af.tiered && af.tier_basis === 'prev' ? 'prev' : undefined;
+    const defCards = S.config.accounts.filter((a) => a.kind === 'card').map((a) => a.id).sort().join();
+    patch.tier_accounts = af.tiered && af.tier_accounts.slice().sort().join() !== defCards ? af.tier_accounts : undefined;
+    if (af.tiered && !af.tiers.length) return toast('Добавьте хотя бы одну ступень', 'err');
     if (fd.has('default_envelope')) opt('default_envelope', fd.get('default_envelope'));
     opt('note', (fd.get('note') || '').trim());
     mkEnv = !id && !!fd.get('mk_env');
@@ -2544,8 +2557,9 @@ async function initRepo(fd) {
 // ================= Проценты =================
 
 function interestLine(a, ic) {
-  if (ic.needsDay) return `<div class="intl warn-t">${a.rate}% · укажи число выплаты процентов в настройках счёта (✎)</div>`;
-  const parts = [`${a.rate}% годовых, ${a.accrual === 'min' ? 'на минимальный остаток' : 'на ежедневный остаток'}`];
+  if (ic.needsDay) return `<div class="intl warn-t">${ic.rate}% · укажи число выплаты процентов в настройках счёта (✎)</div>`;
+  const parts = [`${ic.rate}% годовых, ${a.accrual === 'min' ? 'на минимальный остаток' : 'на ежедневный остаток'}`];
+  if (ic.tier) parts.push(`траты за ${M_SHORT[+ic.tier.ym.slice(5) - 1]} ${fmt(ic.tier.spend)}${ic.tier.next ? `, до ${ic.tier.next.rate}% ещё ${fmt(ic.tier.next.left)}` : ' — максимальная ступень'}`);
   parts.push(`накапало с ${C.fmtDate(ic.current.from)}: <b>+${fmt(ic.current.accrued)}</b>`);
   if (a.accrual === 'min' && ic.current.minBase != null) parts.push(`мин. остаток периода ${fmt(ic.current.minBase)}`);
   parts.push(`≈ +${fmt(ic.perMonth)} в месяц`);
@@ -2564,4 +2578,41 @@ function interestCard() {
     ${list.map((p) => `<div class="fc"><span>${esc(withIco(x.acc.get(p.account)))} · ${C.fmtDate(p.date)}</span><b>+${fmt(p.amount)}</b></div>`).join('')}
     <div class="toolbar"><button class="btn primary small" data-act="int-rec">Записать</button></div>
   </section>`;
+}
+
+// ================= Ступени ставки =================
+
+function tiersHTML(item) {
+  const tiers = item._keepTiers || item.tiers?.length ? item.tiers : C.DEFAULT_TIERS.map((t) => ({ ...t }));
+  const cards = S.config.accounts.filter((a) => a.kind === 'card').map((a) => a.id);
+  const sel = new Set(item.tier_accounts?.length ? item.tier_accounts : cards);
+  return `<div class="tiers">
+    ${tiers.map((t, i) => `<div class="tier-row"><span>от</span><input name="tier_from" inputmode="decimal" value="${t.from ?? ''}" ${i === 0 ? 'readonly' : ''}><span>₽ →</span><input name="tier_rate" inputmode="decimal" value="${t.rate ?? ''}"><span>%</span>
+      ${tiers.length > 1 ? `<button type="button" class="icon-btn sm" data-act="tier-del" data-i="${i}" aria-label="Убрать ступень">×</button>` : '<span></span>'}</div>`).join('')}
+    <button type="button" class="btn link" data-act="tier-add">+ ступень</button>
+    <label>Траты какого месяца<select name="tier_basis"><option value="same" ${item.tier_basis !== 'prev' ? 'selected' : ''}>этого же месяца</option><option value="prev" ${item.tier_basis === 'prev' ? 'selected' : ''}>прошлого месяца</option></select></label>
+    <div class="muted small">Чьи траты считаются:</div>
+    <div class="chk-list">${S.config.accounts.filter((a) => !a.archived).map((a) => `<label class="check"><input type="checkbox" name="tier_accounts" value="${a.id}" ${sel.has(a.id) ? 'checked' : ''}> ${esc(withIco(a))}</label>`).join('')}</div>
+    <p class="muted small">Считаются расходы с отмеченных счетов, кроме платежей по кредитам и досрочек. Первая ступень — базовая ставка.</p>
+  </div>`;
+}
+
+function readAccForm(f) {
+  const fd = new FormData(f);
+  const id = f.dataset.id || null;
+  const base = S.config.accounts.find((a) => a.id === id) || {};
+  const over = { ...base };
+  for (const k of ['name', 'kind', 'rate', 'accrual', 'payout', 'payout_day', 'interest_from', 'note', 'icon', 'tier_basis']) if (fd.has(k)) over[k] = fd.get(k);
+  over.interest_auto = !!fd.get('interest_auto');
+  over.tiered = !!fd.get('tiered');
+  const froms = fd.getAll('tier_from'), rates = fd.getAll('tier_rate');
+  if (froms.length) {
+    over.tiers = froms.map((v, i) => ({ from: i === 0 ? 0 : parseAmount(v), rate: parseAmount(rates[i]) })).filter((t) => Number.isFinite(t.from) && Number.isFinite(t.rate)).sort((a, b) => a.from - b.from);
+    over.tier_accounts = fd.getAll('tier_accounts');
+    over._keepTiers = true;
+  } else if (over.tiered && !over.tiers?.length) {
+    over.tiers = C.DEFAULT_TIERS.map((t) => ({ ...t }));
+  }
+  if (!over.tier_accounts) over.tier_accounts = base.tier_accounts;
+  return over;
 }
