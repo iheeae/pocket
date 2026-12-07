@@ -8,12 +8,23 @@ export function esc(s) {
 }
 
 let toastTimer;
-export function toast(msg, kind = '') {
+// action: { label, run } — кнопка в тосте (например, «Отменить»)
+export function toast(msg, kind = '', action = null) {
   const el = $('#toast');
   el.textContent = msg;
-  el.className = `toast show ${kind}`;
+  if (action) {
+    const b = document.createElement('button');
+    b.className = 'toast-act';
+    b.textContent = action.label;
+    b.onclick = () => {
+      el.className = 'toast';
+      action.run();
+    };
+    el.appendChild(b);
+  }
+  el.className = `toast show ${kind} ${action ? 'has-act' : ''}`;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (el.className = 'toast'), kind === 'err' ? 5000 : 2500);
+  toastTimer = setTimeout(() => (el.className = 'toast'), kind === 'err' ? 5000 : action ? 6000 : 2500);
 }
 
 export function download(name, text, type = 'text/csv;charset=utf-8') {

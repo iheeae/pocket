@@ -574,3 +574,172 @@ export function monthForecast(txs, at = today()) {
   const spent = totals(txs, from, at).expense;
   return { spent, passed, dim, projected: round2((spent / passed) * dim) };
 }
+
+// ================= Бюджет и планы =================
+
+// Состояние конвертов на период: потрачено, лимит, на сколько дней хватит.
+export function envelopeStatus(config, txs, at = today()) {
+  const R = compute(config, txs);
+  const ps = periodStart(config, txs, at);
+  const len = config.period_days || 15;
+  const pEnd = addDays(ps, len - 1);
+  const elapsed = Math.max(1, daysBetween(ps, at).length);
+  const out = {};
+  for (const e of config.envelopes) {
+    let spent = 0, spent30 = 0;
+    for (const t of txs) {
+      if (t.type !== 'expense' || envelopeForExpense(config, t) !== e.id) continue;
+      if (t.date >= ps && t.date <= at) spent += t.amount;
+      if (t.date > addDays(at, -30) && t.date <= at) spent30 += t.amount;
+    }
+    const daily = elapsed >= 3 ? spent / elapsed : spent30 / 30;
+    const bal = R.budget[e.id] || 0;
+    const lastsDays = daily > 0 && bal > 0 ? Math.floor(bal / daily) : null;
+    const until = lastsDays != null ? addDays(at, lastsDays) : null;
+    out[e.id] = {
+      balance: bal,
+      spent: round2(spent),
+      limit: e.limit || null,
+      daily: round2(daily),
+      until,
+      short: e.type === 'period' && until != null && until < pEnd,
+      over: e.limit ? spent > e.limit : false,
+    };
+  }
+  return { periodStart: ps, periodEnd: pEnd, env: out };
+}
+
+// Прогноз денег на N месяцев вперёд по средним полных месяцев.
+export function forecast(config, txs, n = 3, at = today()) {
+  const start = config.opening?.date || '0000-00-00';
+  const cur = monthOf(at);
+  const full = monthsBack(4, at).filter((m) => m < cur && m >= monthOf(start) && (m > monthOf(start) || start.slice(8) === '01'));
+  const R = compute(config, txs);
+  let inc, exp, basis;
+  if (full.length) {
+    const by = (pred) => byMonth(txs, full, pred).reduce((s, x) => s + x.value, 0) / full.length;
+    inc = by((t) => t.type === 'income');
+    exp = by((t) => t.type === 'expense' && !t.prepay);
+    basis = `${full.length} ${full.length === 1 ? 'полный месяц' : 'полных месяца'}`;
+  } else {
+    const days = Math.max(1, daysBetween(start > at ? at : start, at).length);
+    const t = totals(txs.filter((x) => !x.prepay), start, at);
+    inc = (t.income / days) * 30.4;
+    exp = (t.expense / days) * 30.4;
+    basis = `${days} дн. учёта — прогноз грубый`;
+  }
+  const rows = [];
+  let bal = R.total;
+  let y = +at.slice(0, 4), m = +at.slice(5, 7);
+  for (let k = 0; k < n; k++) {
+    const dim = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const frac = k === 0 ? (dim - +at.slice(8, 10)) / dim : 1;
+    bal += (inc - exp) * frac;
+    rows.push({ month: `${y}-${String(m).padStart(2, '0')}`, income: round2(inc * frac), expense: round2(exp * frac), balance: round2(bal) });
+    m += 1;
+    if (m === 13) { m = 1; y += 1; }
+  }
+  return { rows, basis, income: round2(inc), expense: round2(exp) };
+}
+
+// Когда соберётся цель при текущем темпе (по изменению конверта за 90 дней).
+export function goalEta(config, txs, env, at = today()) {
+  if (!env.target) return null;
+  const now = compute(config, txs).budget[env.id] || 0;
+  const left = env.target - now;
+  if (left <= 0) return { done: true };
+  const from = addDays(at, -90);
+  const start = config.opening?.date && config.opening.date > from ? config.opening.date : from;
+  const before = start === config.opening?.date ? 0 + (config.opening.balances?.[env.account] && config.accounts.find((a) => a.id === env.account)?.default_envelope === env.id ? config.opening.balances[env.account] : 0) : compute(config, txs, { until: addDays(start, -1) }).budget[env.id] || 0;
+  const days = Math.max(1, daysBetween(start, at).length);
+  const perMonth = ((now - before) / days) * 30.4;
+  if (perMonth <= 0) return { perMonth: 0, eta: null };
+  return { perMonth: round2(perMonth), eta: addDays(at, Math.ceil((left / perMonth) * 30.4)) };
+}
+
+// Ближайшие обязательные платежи: регулярные + кредиты.
+export function upcoming(config, txs, days = 14, at = today()) {
+  const end = addDays(at, days);
+  const out = [];
+  const dateIn = (ym, day) => {
+    const dim = new Date(Date.UTC(+ym.slice(0, 4), +ym.slice(5, 7), 0)).getUTCDate();
+    return `${ym}-${String(Math.min(day, dim)).padStart(2, '0')}`;
+  };
+  const months = monthsInRange(addDays(at, -31), end);
+  for (const r of config.recurring || []) {
+    if (r.archived) continue;
+    for (const ym of months) {
+      const d = dateIn(ym, r.day);
+      if (d > end) continue;
+      const paid = txs.some((t) => t.type === 'expense' && t.category === r.category && Math.abs(daysBetween(d < t.date ? d : t.date, d < t.date ? t.date : d).length - 1) <= 5 && Math.abs(t.amount - r.amount) <= Math.max(50, r.amount * 0.15) && (!r.match || normPlace(t.note).includes(normPlace(r.match))));
+      if (d < at && paid) continue;
+      if (d < addDays(at, -5)) continue;
+      out.push({ date: d, name: r.name, amount: r.amount, kind: 'recurring', id: r.id, paid, overdue: d < at && !paid });
+    }
+  }
+  for (const l of (config.loans || []).filter((x) => !x.archived)) {
+    const c = loanCalc(config, l, txs);
+    if (c.next && c.next.date <= end && c.balance > 0) out.push({ date: c.next.date, name: l.name, amount: c.next.amount, kind: 'loan', id: l.id, overdue: c.next.date < at });
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date));
+}
+
+// Поиск повторяющихся трат: одна категория+место, ≥2 разных месяца, похожая сумма и число.
+export function detectRecurring(config, txs) {
+  const g = new Map();
+  const loanCats = new Set(config.categories.filter((c) => c.loan || c.id === 'loan').map((c) => c.id));
+  for (const t of txs) {
+    if (t.type !== 'expense' || t.prepay || loanCats.has(t.category)) continue;
+    const k = `${t.category}|${normPlace(t.note)}`;
+    if (!g.has(k)) g.set(k, []);
+    g.get(k).push(t);
+  }
+  const have = new Set((config.recurring || []).map((r) => `${r.category}|${normPlace(r.match || '')}`));
+  const out = [];
+  for (const [k, list] of g) {
+    if (have.has(k)) continue;
+    const byM = new Map();
+    for (const t of list) if (!byM.has(monthOf(t.date))) byM.set(monthOf(t.date), t);
+    if (byM.size < 2) continue;
+    const xs = [...byM.values()];
+    const amts = xs.map((t) => t.amount), days = xs.map((t) => +t.date.slice(8));
+    const avg = amts.reduce((s, v) => s + v, 0) / amts.length;
+    if (amts.some((a) => Math.abs(a - avg) > avg * 0.15)) continue;
+    const dAvg = days.reduce((s, v) => s + v, 0) / days.length;
+    if (days.some((d) => Math.abs(d - dAvg) > 4)) continue;
+    const cat = config.categories.find((c) => c.id === xs[0].category);
+    out.push({ name: xs[0].note || cat?.name || '?', match: xs[0].note || '', category: xs[0].category, amount: round2(avg), day: Math.round(dAvg), months: byM.size });
+  }
+  return out.sort((a, b) => b.amount - a.amount);
+}
+
+// ================= Ввод =================
+
+// Подбор категории по комментарию: сначала правила из config.rules, потом история операций.
+export function guessCategory(config, txs, note, kind = 'out') {
+  const n = normPlace(note);
+  if (!n) return null;
+  const ok = (id) => config.categories.some((c) => c.id === id && c.kind === kind && !c.archived);
+  for (const r of config.rules || []) {
+    const m = normPlace(r.match);
+    if (m && n.includes(m) && ok(r.category)) return { category: r.category, account: r.account, how: 'rule' };
+  }
+  const type = kind === 'in' ? 'income' : 'expense';
+  const hist = sortTx(txs).reverse().find((t) => t.type === type && t.category && normPlace(t.note) === n && ok(t.category));
+  if (hist) return { category: hist.category, how: 'history' };
+  const part = sortTx(txs).reverse().find((t) => t.type === type && t.category && normPlace(t.note) && (normPlace(t.note).startsWith(n) || n.startsWith(normPlace(t.note))) && ok(t.category));
+  return part ? { category: part.category, how: 'history' } : null;
+}
+
+export function parseTags(s) {
+  return [...new Set(String(s || '').split(/[\s,]+/).map((x) => x.replace(/^#+/, '').trim().toLowerCase()).filter(Boolean))].slice(0, 10);
+}
+
+export function spendByTag(txs, from, to) {
+  const m = new Map();
+  for (const t of txs) {
+    if (t.type !== 'expense' || !inRange(t, from, to)) continue;
+    for (const g of t.tags || []) m.set(g, round2((m.get(g) || 0) + t.amount));
+  }
+  return [...m.entries()].map(([id, value]) => ({ id, name: '#' + id, value })).sort((a, b) => b.value - a.value);
+}

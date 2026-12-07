@@ -2,9 +2,10 @@ import * as C from './core.js';
 import { Repo, ApiError } from './gh.js';
 import * as V from './vault.js';
 import { $, $$, esc, toast, download, parseAmount, openSheet, closeSheet } from './ui.js';
+import { makeXlsx } from './xlsx.js';
 import { barsHTML, applyWidths, columnsSVG, attachTooltip, lineSVG, attachLineTooltip, barsSVG, legendHTML, calendarHTML } from './charts.js';
 
-const APP_VERSION = '0.3.0';
+const APP_VERSION = '1.0.0';
 const LOCK_AFTER_MS = 5 * 60 * 1000;
 
 // Защита от встраивания в чужие страницы.
@@ -38,6 +39,8 @@ document.addEventListener('click', onClick);
 document.addEventListener('submit', onSubmit);
 document.addEventListener('change', onChange);
 document.addEventListener('input', (e) => {
+  if (e.target.matches('[data-autocat]')) return autoCat(e.target.value);
+  if (e.target.matches('[name=split_amt], .amount') && sheetState?.cur.split) updateSplitLeft();
   if (!e.target.matches('.amount')) return;
   const v = e.target.value;
   const n = parseAmount(v);
@@ -124,6 +127,7 @@ async function loadAll() {
   parts.forEach((p, i) => {
     if (p) S.months[files[i].name.slice(0, 7)] = { sha: p.sha, tx: p.data.tx || [] };
   });
+  await loadPlans();
 }
 
 function fail(e) {
@@ -134,14 +138,18 @@ function fail(e) {
 
 // ---------- навигация ----------
 
-const TITLES = { home: 'Обзор', ops: 'Операции', env: 'Конверты', rep: 'Отчёты', q: 'Вопросы', set: 'Настройки', 'cfg-cat': 'Категории', 'cfg-env': 'Конверты и цели', 'cfg-acc': 'Счета', 'cfg-open': 'Входящие остатки', 'cfg-gen': 'Общие', loans: 'Кредиты', loan: 'Кредит', cat: 'Категория' };
+const TITLES = { home: 'Обзор', ops: 'Операции', env: 'Конверты', rep: 'Отчёты', q: 'Вопросы', set: 'Настройки', 'cfg-cat': 'Категории', 'cfg-env': 'Конверты и цели', 'cfg-acc': 'Счета', 'cfg-open': 'Входящие остатки', 'cfg-gen': 'Общие', loans: 'Кредиты', loan: 'Кредит', cat: 'Категория', plans: 'Планы', plan: 'План', 'cfg-rec': 'Регулярные платежи', 'lst-rules': 'Правила категорий', 'lst-tpl': 'Шаблоны' };
 
 function go(view) {
   if (!S.repo) return;
+  if (view !== 'ops') {
+    S.selMode = false;
+    S.sel = new Set();
+  }
   S.view = view;
   $('#title').textContent = TITLES[view];
   $$('#nav [data-view]').forEach((b) => b.classList.toggle('on', b.dataset.view === view));
-  const r = { home: renderHome, ops: renderOps, env: renderEnv, rep: renderReports, q: renderQuestions, set: renderSettings, 'cfg-cat': renderCfgCat, 'cfg-env': renderCfgEnv, 'cfg-acc': renderCfgAcc, 'cfg-open': renderCfgOpen, 'cfg-gen': renderCfgGen, loans: renderLoans, loan: renderLoan, cat: renderCat }[view];
+  const r = { home: renderHome, ops: renderOps, env: renderEnv, rep: renderReports, q: renderQuestions, set: renderSettings, 'cfg-cat': renderCfgCat, 'cfg-env': renderCfgEnv, 'cfg-acc': renderCfgAcc, 'cfg-open': renderCfgOpen, 'cfg-gen': renderCfgGen, loans: renderLoans, loan: renderLoan, cat: renderCat, plans: renderPlans, plan: renderPlan, 'cfg-rec': renderCfgRec, 'lst-rules': () => renderLst('rules'), 'lst-tpl': () => renderLst('templates') }[view];
   $('#main').innerHTML = r();
   applyWidths($('#main'));
   if (view === 'rep') mountReports();
@@ -180,26 +188,31 @@ function txRow(t, { date = false } = {}) {
   const sub = [t.note, t.type === 'expense' || t.type === 'income' ? x.acc.get(t.account)?.name : '', date ? C.fmtDate(t.date) : '', t.budget === false ? 'без конвертов' : '']
     .filter(Boolean)
     .map(esc)
-    .join(' · ');
+    .join(' · ') + (t.tags?.length ? ` <span class="tags">${t.tags.map((g) => '#' + esc(g)).join(' ')}</span>` : '');
+  const selm = S.selMode && S.view === 'ops';
   const q = t.q && !t.a ? '<span class="badge warn" title="Есть вопрос">?</span>' : '';
   const src = t.src && t.src !== 'app' ? `<span class="src">${esc({ claude: 'внесено помощником', dot: 'от дота', statement: 'из выписки' }[t.src] || t.src)}</span>` : '';
-  return `<button class="tx" data-act="edit" data-id="${esc(t.id)}">
+  return `<button class="tx ${selm && S.sel.has(t.id) ? 'sel' : ''}" data-act="${selm ? 'sel' : 'edit'}" data-id="${esc(t.id)}">
+    <span class="tick" aria-hidden="true">${selm && S.sel.has(t.id) ? '✓' : ''}</span>
     <span class="tx-ico k-${t.type}" aria-hidden="true">${KIND_ICON[t.type]}</span>
     <span class="tx-main"><span class="tx-title">${esc(txTitle(t))} ${q}</span><span class="tx-sub">${sub}${src}</span></span>
     ${txAmount(t)}
   </button>`;
 }
 
-function envRows(envs, R) {
+function envRows(envs, R, st) {
   return envs
     .map((e) => {
       const v = R.budget[e.id] || 0;
       const g = C.goalStatus(e, v);
+      const extra = st ? statusLine(e, st.env[e.id]) : '';
+      const eta = st && (e.type === 'goal' || e.type === 'reserve') && e.target ? goalLine(e) : '';
       return `<button class="env" data-act="env" data-id="${esc(e.id)}">
         <span class="env-name">${esc(e.name)}</span>
         <span class="env-val ${v < 0 ? 'neg' : ''}">${fmt(v)}</span>
         ${g ? `<span class="prog"><span class="prog-fill" data-w="${(g.pct * 100).toFixed(1)}"></span></span>
                <span class="env-sub">цель ${fmt(g.target)}${g.left ? ` · осталось ${fmt(g.left)}` : ' · собрано'}${g.perPeriod ? ` · по ${fmt(g.perPeriod)} за период` : ''}</span>` : ''}
+        ${extra}${eta}
       </button>`;
     })
     .join('');
@@ -234,10 +247,12 @@ function renderHome() {
   </section>` : ''}
 
 
+  ${planCard()}
   <section class="card">
     <h3>Можно тратить</h3>
-    ${envRows(spend, R)}
+    ${envRows(spend, R, C.envelopeStatus(S.config, tx))}
   </section>
+  ${upcomingCard()}
 
   <section class="card">
     <h3>Траты периода</h3>
@@ -288,14 +303,21 @@ function renderOps() {
   return `
   <div class="searchrow"><form class="search" data-form="search"><input name="q" type="search" placeholder="Поиск: комментарий, сумма, #тег" value="${esc(f.q || '')}"></form><button class="btn" data-act="ofilter">Фильтр</button></div>
   <div class="chips">${chips.map(([k, n]) => `<button class="chip ${(f.type || '') === k && !f.questions ? 'on' : ''}" data-act="ftype" data-k="${k}">${n}</button>`).join('')}
-    <button class="chip ${f.questions ? 'on' : ''}" data-act="fq">Вопросы</button></div>
+    <button class="chip ${f.questions ? 'on' : ''}" data-act="fq">Вопросы</button>
+    <button class="chip ${S.selMode ? 'on' : ''}" data-act="sel-mode">${S.selMode ? 'Готово' : 'Выбрать'}</button></div>
+  ${S.selMode ? `<div class="sel-bar"><b>Выбрано: ${S.sel.size}</b>
+    <button class="btn small" data-act="sel-all">Все</button>
+    <button class="btn small" data-act="bulk-cat" ${S.sel.size ? '' : 'disabled'}>Категория</button>
+    <button class="btn small" data-act="bulk-tag" ${S.sel.size ? '' : 'disabled'}>Тег</button>
+    <button class="btn small danger" data-act="bulk-del" ${S.sel.size ? '' : 'disabled'}>Удалить</button></div>` : ''}
   ${active.length ? `<div class="active-f">${active.map(esc).join(' · ')} <button class="btn link" data-act="fclear">Сбросить</button></div>` : ''}
   ${list.length ? `<p class="muted small sumline">${list.length} опер. · расход ${fmt(sumOut)}${sumIn ? ` · доход ${fmt(sumIn)}` : ''}</p>` : ''}
-  ${groups || '<p class="muted center">Ничего не найдено.</p>'}`;
+  <div class="${S.selMode ? 'selmode' : ''}">${groups || '<p class="muted center">Ничего не найдено.</p>'}</div>`;
 }
 
 function renderEnv() {
   const R = C.compute(S.config, allTx());
+  const st = C.envelopeStatus(S.config, allTx());
   const x = ix();
   const cards = S.config.accounts
     .map((a) => {
@@ -310,8 +332,8 @@ function renderEnv() {
       return `<section class="card">
         <div class="acc-h"><h3>${esc(a.name)}</h3><span class="acc-v">${fmt(R.money[a.id] || 0)}</span></div>
         ${single ? (g ? `<button class="env solo" data-act="env" data-id="${esc(envs[0].id)}"><span class="prog"><span class="prog-fill" data-w="${(g.pct * 100).toFixed(1)}"></span></span>
-            <span class="env-sub">цель ${fmt(g.target)}${g.left ? ` · осталось ${fmt(g.left)}` : ' · собрано'}${g.perPeriod ? ` · по ${fmt(g.perPeriod)} за период` : ''}</span></button>` : '')
-          : envRows(envs, R)}
+            <span class="env-sub">цель ${fmt(g.target)}${g.left ? ` · осталось ${fmt(g.left)}` : ' · собрано'}${g.perPeriod ? ` · по ${fmt(g.perPeriod)} за период` : ''}</span>${goalLine(envs[0])}</button>` : '')
+          : envRows(envs, R, st)}
       </section>`;
     })
     .join('');
@@ -319,8 +341,10 @@ function renderEnv() {
   <div class="toolbar">
     <button class="btn" data-act="add" data-type="alloc">Распределить</button>
     <button class="btn" data-act="add" data-type="transfer">Перевести</button>
+    <button class="btn" data-act="nav" data-view="plans">Планы</button>
   </div>
-  ${cards}`;
+  ${cards}
+  ${forecastCard()}`;
 }
 
 function rangeOf(k) {
@@ -365,6 +389,9 @@ function renderSettings() {
     ${ref('cfg-cat', 'Категории', cnt(S.config.categories))}
     ${ref('cfg-env', 'Конверты и цели', cnt(S.config.envelopes))}
     ${ref('cfg-acc', 'Счета', cnt(S.config.accounts))}
+    ${ref('cfg-rec', 'Регулярные платежи', (S.config.recurring || []).length)}
+    ${ref('lst-rules', 'Правила категорий', (S.config.rules || []).length)}
+    ${ref('lst-tpl', 'Шаблоны', (S.config.templates || []).length)}
     ${ref('cfg-open', 'Входящие остатки', S.config.opening?.date ? 'с ' + C.fmtDate(S.config.opening.date) : '')}
     ${ref('cfg-gen', 'Общие', '')}
   </section>
@@ -373,6 +400,7 @@ function renderSettings() {
     <p>${esc(S.repo.owner)}/${esc(S.repo.repo)} · ветка ${esc(S.repo.branch)}</p>
     <p class="muted small">Операций: ${allTx().length} · файлов по месяцам: ${Object.keys(S.months).length}</p>
     <button class="btn" data-act="refresh">Обновить данные</button>
+    <button class="btn" data-act="backup">Резервная копия (JSON)</button>
   </section>
   <section class="card">
     <h3>Тема</h3>
@@ -423,7 +451,7 @@ function drawSheet() {
   let fields = '';
   if (t.type === 'expense' || t.type === 'income') {
     fields = `
-    <div class="catgrid">${cats.map((c) => `<label class="chip"><input type="radio" name="category" value="${c.id}" ${t.category === c.id ? 'checked' : ''} ${isLoanCat(c.id) ? 'data-redraw-cat' : ''}><span>${esc(c.name)}</span></label>`).join('')}</div>
+    ${t.split ? '' : `<div class="catgrid">${cats.map((c) => `<label class="chip"><input type="radio" name="category" value="${c.id}" ${t.category === c.id ? 'checked' : ''} ${isLoanCat(c.id) ? 'data-redraw-cat' : ''}><span>${esc(c.name)}</span></label>`).join('')}</div>`}
     ${t.type === 'expense' && isLoanCat(t.category) && activeLoans().length ? `<div class="row2">
       <label>Кредит<select name="loan">${activeLoans().map((l) => `<option value="${l.id}" ${t.loan === l.id ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label>
       <label>Платёж<select name="prepay"><option value="">по графику</option><option value="term" ${t.prepay === 'term' ? 'selected' : ''}>досрочно: срок</option><option value="payment" ${t.prepay === 'payment' ? 'selected' : ''}>досрочно: платёж</option></select></label>
@@ -455,13 +483,18 @@ function drawSheet() {
   <form data-form="tx" class="txform" autocomplete="off">
     <div class="sheet-h"><b>${orig ? 'Операция' : 'Новая операция'}</b><button type="button" class="btn link" data-act="sheet-close">Закрыть</button></div>
     ${isAdjust ? '' : `<div class="seg">${types.map(([k, n]) => `<button type="button" class="${t.type === k ? 'on' : ''}" data-act="ttype" data-k="${k}">${n}</button>`).join('')}</div>`}
+    ${!orig && (t.type === 'expense' || t.type === 'income') && tplList(t.type).length ? `<div class="tplrow">${tplList(t.type).map((tp) => `<button type="button" class="tpl" data-act="tpl-use" data-id="${esc(tp.id)}">${esc(tp.name)}${tp.amount ? `<b>${fmt(tp.amount)}</b>` : ''}</button>`).join('')}</div>` : ''}
     <input class="amount" name="amount" inputmode="decimal" placeholder="0 ₽" value="${esc(amountVal)}" required ${orig ? '' : 'autofocus'}>
     <div class="amount-calc muted small center" id="calc"></div>
     ${fields}
+    ${t.split ? splitHTML(t) : ''}
     <div class="row2">
       <label>Дата<input type="date" name="date" value="${esc(t.date)}" required></label>
-      <label>Комментарий<input name="note" value="${esc(t.note || '')}" maxlength="200"></label>
+      <label>Комментарий<input name="note" value="${esc(t.note || '')}" maxlength="200" data-autocat></label>
     </div>
+    <div class="auto-hint" id="autohint">${sheetState.hint || ''}</div>
+    ${t.type !== 'alloc' && !isAdjust ? `<label>Теги<input name="tags" value="${esc((t.tags || []).map((g) => '#' + g).join(' '))}" placeholder="#отпуск2027 #подарок"></label>` : ''}
+    ${!orig && (t.type === 'expense' || t.type === 'income') ? `<div class="toolbar">${t.type === 'expense' && !t.split ? '<button type="button" class="btn small" data-act="split-on">Разделить на категории</button>' : ''}<button type="button" class="btn small" data-act="tpl-save">☆ В шаблоны</button></div>` : ''}
     ${t.q ? `<div class="qbox"><p><b>Вопрос:</b> ${esc(t.q)}</p><label>Ответ<textarea name="a" rows="2">${esc(t.a || '')}</textarea></label></div>` : ''}
     ${orig?.src && orig.src !== 'app' ? `<p class="muted small">Источник: ${esc(orig.src)}</p>` : ''}
     <div class="sheet-actions">
@@ -495,14 +528,22 @@ function readSheet() {
     else delete t.budget;
   }
   if (fd.has('a')) t.a = (fd.get('a') || '').trim() || undefined;
+  if (fd.has('tags')) {
+    const tg = C.parseTags(fd.get('tags'));
+    t.tags = tg.length ? tg : undefined;
+  }
+  if (t.split) {
+    const cats = fd.getAll('split_cat'), amts = fd.getAll('split_amt');
+    t.split = cats.map((c, i) => ({ category: c, amount: amts[i] }));
+  }
   return t;
 }
 
 function cleanTx(t) {
   const keep = {
-    expense: ['account', 'category', 'envelope', 'loan', 'prepay'],
-    income: ['account', 'category', 'envelope'],
-    transfer: ['account', 'to', 'envelope', 'to_envelope', 'budget'],
+    expense: ['account', 'category', 'envelope', 'loan', 'prepay', 'tags', 'group'],
+    income: ['account', 'category', 'envelope', 'tags'],
+    transfer: ['account', 'to', 'envelope', 'to_envelope', 'budget', 'tags'],
     alloc: ['envelope', 'to_envelope'],
     adjust: ['account', 'delta', 'envelope'],
   }[t.type];
@@ -591,6 +632,10 @@ function onClick(e) {
   const act = b.dataset.act;
   if (act.startsWith('cfg-')) return cfgAction(act, b);
   if (act === 'loan' || act.startsWith('loan-')) return loanAction(act, b);
+  if (act === 'plan' || act.startsWith('plan-')) return planAction(act, b);
+  if (act.startsWith('rec-') || act === 'upc-pay') return recAction(act, b);
+  if (['sel', 'sel-mode', 'sel-all', 'bulk-cat', 'bulk-tag', 'bulk-del'].includes(act)) return selAction(act, b);
+  if (['tpl-use', 'tpl-save', 'split-on', 'split-add', 'split-del', 'backup', 'xlsx'].includes(act) || act.startsWith('lst-')) return inputAction(act, b);
   switch (act) {
     case 'nav':
       if (b.dataset.view === 'q') S.filter = {};
@@ -617,10 +662,11 @@ function onClick(e) {
     case 'del':
       if (!confirmDel(b)) break;
       busy(async () => {
-        await removeTx(sheetState.orig);
+        const gone = sheetState.orig;
+        await removeTx(gone);
         closeSheet();
-        toast('Удалено');
         rerender();
+        toast('Удалено', '', { label: 'Отменить', run: () => busy(async () => { await saveTx(gone); toast('Вернул'); rerender(); }) });
       });
       break;
     case 'cat':
@@ -650,6 +696,10 @@ function onClick(e) {
       S.filter = {};
       closeSheet();
       rerender();
+      break;
+    case 'tagf':
+      S.filter = { tag: b.dataset.id, ...rangeFilter() };
+      go('ops');
       break;
     case 'day':
       S.filter = { from: b.dataset.d, to: b.dataset.d };
@@ -743,6 +793,10 @@ function readSheetSafe() {
 }
 
 function onChange(e) {
+  if (e.target.matches('[data-plan-kind]')) {
+    $('#pi-fields').innerHTML = planFields(e.target.value);
+    return;
+  }
   if (e.target.matches('[data-repf]')) {
     if (e.target.dataset.repf === 'env') S.repEnv = e.target.value;
     else S.repAcc = e.target.value;
@@ -750,6 +804,10 @@ function onChange(e) {
     return;
   }
   if (e.target.matches('.txform input[name=category]')) {
+    if (sheetState) {
+      sheetState.manualCat = true;
+      sheetState.hint = '';
+    }
     const was = isLoanCat(sheetState.cur.category);
     readSheetSafe();
     if (was !== isLoanCat(sheetState.cur.category)) drawSheet();
@@ -829,6 +887,24 @@ async function onSubmit(e) {
     return;
   }
 
+  if (kind === 'tx' && sheetState?.cur.split) {
+    const t = readSheet();
+    const parts = t.split.map((p) => ({ category: p.category, amount: parseAmount(p.amount) }));
+    const sum = Math.round(parts.reduce((s, p) => s + (p.amount || 0), 0) * 100) / 100;
+    if (!(t.amount > 0)) return toast('Введите общую сумму', 'err');
+    if (parts.some((p) => !(p.amount > 0) || !p.category)) return toast('Заполните все строки разбивки', 'err');
+    if (Math.abs(sum - t.amount) >= 0.01) return toast(`Строки дают ${fmt(sum)}, а сумма покупки ${fmt(t.amount)}`, 'err');
+    const group = 'g' + Math.random().toString(36).slice(2, 9);
+    const ts = new Date().toISOString();
+    const list = parts.map((p) => ({ id: C.newId(), date: t.date, type: 'expense', amount: p.amount, account: t.account, category: p.category, note: t.note, tags: t.tags, group, src: 'app', ts }));
+    busy(async () => {
+      await addMany(list, `разбивка ${fmt(t.amount)} на ${list.length}`);
+      closeSheet();
+      toast(`Добавлено ${list.length} операции`);
+      rerender();
+    });
+    return;
+  }
   if (kind === 'tx') {
     const t = readSheet();
     const err = checkTx(t);
@@ -857,6 +933,31 @@ async function onSubmit(e) {
 
   if (kind === 'cfg') return submitCfg(f);
   if (kind === 'loan') return submitLoan(f);
+  if (kind === 'rec') return submitRec(f);
+  if (kind === 'lst') return submitLst(f);
+  if (kind === 'bulk-cat' || kind === 'bulk-tag') return submitBulk(kind, fd);
+  if (kind === 'plan-new') {
+    const date = fd.get('date');
+    busy(async () => {
+      await savePlan(date, (p) => ({ ...p, date, title: fd.get('title') || 'План распределения', income: num(fd.get('income')) }), 'создан');
+      closeSheet();
+      S.planDate = date;
+      go('plan');
+    });
+    return;
+  }
+  if (kind === 'plan-item') {
+    const amount = num(fd.get('amount'));
+    if (!amount) return toast('Введите сумму', 'err');
+    const it = { id: 'p' + Math.random().toString(36).slice(2, 8), kind: fd.get('kind'), amount, note: fd.get('note').trim() || undefined };
+    for (const k of ['account', 'to', 'envelope', 'to_envelope', 'category']) if (fd.get(k)) it[k] = fd.get(k);
+    busy(async () => {
+      await savePlan(S.planDate, (p) => ({ ...p, items: [...(p.items || []), it] }), `пункт: ${planItemText(it)}`);
+      closeSheet();
+      rerender();
+    });
+    return;
+  }
   if (kind === 'cfg-open') {
     const date = fd.get('date');
     const balances = {};
@@ -874,7 +975,7 @@ async function onSubmit(e) {
   if (kind === 'cfg-gen') {
     const v = num(fd.get('pim'));
     busy(async () => {
-      await saveConfig((d) => ({ ...d, period_income_min: v ?? 20000 }), 'общие');
+      await saveConfig((d) => ({ ...d, period_income_min: v ?? 20000, period_days: num(fd.get('pdays')) || 15 }), 'общие');
       toast('Сохранено');
       rerender();
     });
@@ -998,6 +1099,8 @@ function renderCfgGen() {
   return `${back}<form class="card" data-form="cfg-gen">
     <label>Доход, с которого начинается новый период, ₽<input name="pim" inputmode="numeric" value="${S.config.period_income_min ?? 20000}"></label>
     <p class="muted small">Период на обзоре и в отчётах считается с последнего дохода не меньше этой суммы.</p>
+    <label>Длина периода, дней<input name="pdays" inputmode="numeric" value="${S.config.period_days ?? 15}"></label>
+    <p class="muted small">Нужна для «хватит до»: если деньги в конверте кончатся раньше конца периода, подсвечу.</p>
     <button class="btn primary" type="submit">Сохранить</button>
   </form>`;
 }
@@ -1514,6 +1617,7 @@ function renderReports() {
   </section>
   <section class="card"><h3>По категориям</h3><p class="muted small">Стрелка — изменение к прошлому такому же периоду. Тап — подробно.</p>${barsHTML(cats, fmt, { limit: 12 })}</section>
   <section class="card"><h3>По конвертам</h3>${barsHTML(envList, fmt, { limit: 12, onClick: 'env' })}</section>
+  ${(() => { const tg = C.spendByTag(tx, from, to); return tg.length ? `<section class="card"><h3>По тегам</h3>${barsHTML(tg, fmt, { limit: 12, onClick: 'tagf' })}</section>` : ''; })()}
   <section class="card"><h3>По месяцам</h3>
     <div class="chips">${catChips.map(([k, n]) => `<button class="chip ${(S.repCat || '') === k ? 'on' : ''}" data-act="repcat" data-k="${k}">${esc(n)}</button>`).join('')}</div>
     <div class="colbox" id="rep-month"></div><p class="muted small" id="rep-month-avg"></p></section>
@@ -1665,4 +1769,579 @@ function filterSheet() {
     </div>
     <div class="sheet-actions"><button type="button" class="btn" data-act="fclear-sheet">Сбросить</button><button class="btn primary grow" type="submit">Показать</button></div>
   </form>`);
+}
+
+// ================= Бюджет, планы, регулярные платежи =================
+
+function statusLine(e, st) {
+  if (!st || e.type !== 'period') return '';
+  const parts = [];
+  if (st.limit) parts.push(`потрачено ${fmt(st.spent)} из ${fmt(st.limit)}`);
+  else if (st.spent) parts.push(`за период ${fmt(st.spent)}`);
+  if (st.until) parts.push(`<span class="${st.short ? 'warn-t' : ''}">хватит до ${C.fmtDate(st.until)}</span>`);
+  else if (st.balance <= 0 && st.spent) parts.push('<span class="neg">закончились</span>');
+  const bar = st.limit ? `<span class="prog ${st.over ? 'over' : ''}"><span class="prog-fill" data-w="${Math.min(100, (st.spent / st.limit) * 100).toFixed(1)}"></span></span>` : '';
+  return `${bar}${parts.length ? `<span class="env-sub">${parts.join(' · ')}</span>` : ''}`;
+}
+
+function upcomingCard() {
+  const list = C.upcoming(S.config, allTx(), 14);
+  if (!list.length) return '';
+  return `<section class="card"><h3>Ближайшие платежи</h3>
+    ${list.map((u) => `<div class="upc ${u.overdue ? 'od' : ''}">
+      <span class="upc-d">${C.fmtDate(u.date)}</span><span class="upc-n">${esc(u.name)}${u.overdue ? ' <span class="badge warn">просрочен?</span>' : ''}</span><b>${fmt(u.amount)}</b>
+      ${u.paid ? '<span class="muted small">оплачено</span>' : `<button class="btn small" data-act="upc-pay" data-kind="${u.kind}" data-id="${esc(u.id)}" data-date="${u.date}">Оплатил</button>`}
+    </div>`).join('')}
+  </section>`;
+}
+
+function planCard() {
+  const p = latestPlan();
+  if (!p) return '';
+  const items = p.data.items || [];
+  const done = items.filter((i) => i.done).length;
+  if (done === items.length && p.date < C.addDays(C.today(), -3)) return '';
+  return `<button class="card plan-card" data-act="plan" data-date="${p.date}">
+    <div class="h3row"><h3>${esc(p.data.title || 'План распределения')}</h3><span class="muted small">${done} из ${items.length}</span></div>
+    <span class="prog"><span class="prog-fill" data-w="${items.length ? ((done / items.length) * 100).toFixed(1) : 0}"></span></span>
+    <span class="muted small">${done === items.length ? 'Всё сделано' : 'Отметь переводы, как сделаешь — я запишу операции сам'}</span>
+  </button>`;
+}
+
+function forecastCard() {
+  const f = C.forecast(S.config, allTx(), 3);
+  return `<section class="card"><h3>Прогноз денег</h3>
+    <p class="muted small">Если доходы и траты будут как в среднем (${esc(f.basis)}): +${fmt(f.income)} / −${fmt(f.expense)} в месяц.</p>
+    ${f.rows.map((r) => `<div class="fc"><span>конец ${M_GEN[+r.month.slice(5) - 1]}</span><b class="${r.balance < 0 ? 'neg' : ''}">${fmt(r.balance)}</b></div>`).join('')}
+  </section>`;
+}
+const M_GEN = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
+
+function goalLine(e) {
+  const g = C.goalEta(S.config, allTx(), e);
+  if (!g) return '';
+  if (g.done) return '<span class="env-sub pos">цель собрана</span>';
+  if (!g.perMonth) return '<span class="env-sub">пока не копится</span>';
+  const late = e.deadline && g.eta > e.deadline;
+  return `<span class="env-sub ${late ? 'warn-t' : ''}">темп ${fmt(g.perMonth)}/мес · соберётся к ${C.fmtDate(g.eta)} ${g.eta.slice(0, 4)}${late ? ' — позже срока' : ''}</span>`;
+}
+
+// ---------- планы ----------
+
+function latestPlan() {
+  const ds = Object.keys(S.plans || {}).sort();
+  const d = ds[ds.length - 1];
+  return d ? { date: d, ...S.plans[d] } : null;
+}
+
+async function loadPlans() {
+  const files = (await S.repo.list('plans')).filter((f) => /^\d{4}-\d{2}-\d{2}\.json$/.test(f.name)).sort((a, b) => a.name.localeCompare(b.name)).slice(-12);
+  const parts = await Promise.all(files.map((f) => S.repo.getJSON(f.path)));
+  S.plans = {};
+  parts.forEach((p, i) => {
+    if (p) S.plans[files[i].name.slice(0, 10)] = { sha: p.sha, data: p.data };
+  });
+}
+
+function planItemText(i) {
+  const x = ix();
+  if (i.kind === 'transfer') return `${x.acc.get(i.account)?.name || i.account} → ${x.acc.get(i.to)?.name || i.to}`;
+  if (i.kind === 'alloc') return `${x.env.get(i.envelope)?.name || i.envelope} → ${x.env.get(i.to_envelope)?.name || i.to_envelope}`;
+  return `${x.cat.get(i.category)?.name || 'Платёж'}${i.prepay ? ' (досрочно)' : ''} с «${x.acc.get(i.account)?.name || i.account}»`;
+}
+
+function renderPlans() {
+  const ds = Object.keys(S.plans || {}).sort().reverse();
+  return `<button class="btn link back" data-act="nav" data-view="env">← Конверты</button>
+  <div class="toolbar"><button class="btn" data-act="plan-new">+ Новый план</button></div>
+  ${ds.length ? ds.map((d) => {
+    const p = S.plans[d].data, items = p.items || [];
+    const done = items.filter((i) => i.done).length;
+    return `<button class="card plan-card" data-act="plan" data-date="${d}"><div class="h3row"><h3>${esc(p.title || 'План')} · ${C.fmtDate(d)}</h3><span class="muted small">${done}/${items.length}</span></div>
+      <span class="muted small">${p.income ? `доход ${fmt(p.income)} · ` : ''}распределено ${fmt(items.reduce((s, i) => s + i.amount, 0))}</span></button>`;
+  }).join('') : '<p class="muted center">Планов пока нет. Их составляю я на каждый доход, но можно и самому.</p>'}`;
+}
+
+function renderPlan() {
+  const pl = S.plans?.[S.planDate];
+  if (!pl) return '<p class="muted">План не найден.</p>';
+  const p = pl.data, items = p.items || [];
+  const total = items.reduce((s, i) => s + i.amount, 0);
+  const done = items.filter((i) => i.done).reduce((s, i) => s + i.amount, 0);
+  return `<button class="btn link back" data-act="nav" data-view="plans">← Планы</button>
+  <section class="hero"><div class="label">${esc(p.title || 'План')} · ${C.fmtDate(S.planDate)}</div>
+    <div class="big">${fmt(done)} <span class="muted">из ${fmt(total)}</span></div>
+    <div class="sub">${p.income ? `Доход ${fmt(p.income)} · ` : ''}${p.income ? `остаётся нераспределённым ${fmt(p.income - total)}` : ''}</div></section>
+  ${p.note ? `<section class="card info">${esc(p.note)}</section>` : ''}
+  <section class="card">
+    ${items.map((i) => `<div class="pli ${i.done ? 'done' : ''}">
+      <button class="chk" data-act="plan-toggle" data-id="${esc(i.id)}" aria-label="${i.done ? 'Снять отметку' : 'Сделано'}">${i.done ? '✓' : ''}</button>
+      <span class="pli-t"><b>${esc(planItemText(i))}</b>${i.note ? `<span class="muted small">${esc(i.note)}</span>` : ''}</span>
+      <b>${fmt(i.amount)}</b>
+      <button class="icon-btn sm" data-act="plan-del" data-id="${esc(i.id)}" aria-label="Убрать">×</button>
+    </div>`).join('') || '<p class="muted small">Пунктов нет.</p>'}
+    <div class="toolbar"><button class="btn" data-act="plan-add">+ Пункт</button></div>
+  </section>
+  <p class="muted small">Галка = операция записывается сама. Сняли галку — операция удаляется.</p>`;
+}
+
+async function savePlan(date, fn, msg) {
+  const r = await S.repo.mutateJSON(`plans/${date}.json`, fn, `app: план ${date} — ${msg}`, { date, title: 'План распределения', items: [] });
+  S.plans[date] = { sha: r.sha, data: r.data };
+}
+
+function planItemSheet() {
+  openSheet(`<form data-form="plan-item" class="cfgform" autocomplete="off">
+    <div class="sheet-h"><b>Пункт плана</b><button type="button" class="btn link" data-act="sheet-close">Закрыть</button></div>
+    <label>Что<select name="kind" data-plan-kind><option value="transfer">Перевод между счетами</option><option value="alloc">Распределить в конверт</option><option value="expense">Платёж</option></select></label>
+    <div id="pi-fields">${planFields('transfer')}</div>
+    <label>Сумма<input name="amount" inputmode="decimal" required></label>
+    <label>Комментарий<input name="note" maxlength="200"></label>
+    <button class="btn primary" type="submit">Добавить</button>
+  </form>`);
+}
+
+function planFields(kind) {
+  if (kind === 'transfer') return `<div class="row2"><label>Откуда<select name="account">${accOptions('card')}</select></label><label>Куда<select name="to">${accOptions('food')}</select></label></div>`;
+  if (kind === 'alloc') return `<div class="row2"><label>Из конверта<select name="envelope">${envOptions('@card')}</select></label><label>В конверт<select name="to_envelope">${envOptions()}</select></label></div>`;
+  return `<div class="row2"><label>Категория<select name="category">${S.config.categories.filter((c) => c.kind === 'out' && !c.archived).map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></label><label>Со счёта<select name="account">${accOptions('bills')}</select></label></div>`;
+}
+
+function planItemToTx(i, date) {
+  const base = { id: C.newId(), date: C.today(), type: i.kind === 'expense' ? 'expense' : i.kind, amount: i.amount, note: i.note || 'по плану', src: 'app', ts: new Date().toISOString() };
+  for (const k of ['account', 'to', 'envelope', 'to_envelope', 'category', 'loan', 'prepay', 'budget']) if (i[k] !== undefined) base[k] = i[k];
+  return base;
+}
+
+function planAction(act, b) {
+  if (act === 'plan') {
+    S.planDate = b.dataset.date;
+    return go('plan');
+  }
+  if (act === 'plan-new') {
+    return openSheet(`<form data-form="plan-new" class="cfgform"><div class="sheet-h"><b>Новый план</b><button type="button" class="btn link" data-act="sheet-close">Закрыть</button></div>
+      <label>Дата дохода<input type="date" name="date" value="${C.today()}" required></label>
+      <label>Сумма дохода<input name="income" inputmode="decimal"></label>
+      <label>Название<input name="title" value="План распределения"></label>
+      <button class="btn primary" type="submit">Создать</button></form>`);
+  }
+  if (act === 'plan-add') return planItemSheet();
+  const d = S.planDate;
+  const item = S.plans[d]?.data.items.find((x) => x.id === b.dataset.id);
+  if (act === 'plan-del') {
+    if (!confirmDel(b)) return;
+    return busy(async () => {
+      if (item?.done && item.tx) {
+        const t = findTx(item.tx);
+        if (t) await removeTx(t);
+      }
+      await savePlan(d, (p) => ({ ...p, items: p.items.filter((x) => x.id !== b.dataset.id) }), 'убран пункт');
+      rerender();
+    });
+  }
+  if (act === 'plan-toggle' && item) {
+    return busy(async () => {
+      if (!item.done) {
+        const t = planItemToTx(item, d);
+        await saveTx(t);
+        await savePlan(d, (p) => {
+          const it = p.items.find((x) => x.id === item.id);
+          it.done = true;
+          it.tx = t.id;
+          return p;
+        }, `сделано: ${planItemText(item)}`);
+        toast('Записал операцию');
+      } else {
+        const t = item.tx && findTx(item.tx);
+        if (t) await removeTx(t);
+        await savePlan(d, (p) => {
+          const it = p.items.find((x) => x.id === item.id);
+          it.done = false;
+          delete it.tx;
+          return p;
+        }, `отменено: ${planItemText(item)}`);
+        toast('Отметка снята, операция удалена');
+      }
+      rerender();
+    });
+  }
+}
+
+// ---------- регулярные платежи ----------
+
+function renderCfgRec() {
+  const x = ix();
+  const list = S.config.recurring || [];
+  const sugg = C.detectRecurring(S.config, allTx());
+  return `${back}<section class="card"><div class="h3row"><h3>Регулярные платежи</h3><button class="btn link" data-act="rec-new">+ Добавить</button></div>
+    <p class="muted small">Показываются в «Ближайших платежах» на обзоре. Кредиты подтягиваются сами.</p>
+    ${list.map((r) => `<div class="cfg-row ${r.archived ? 'arch' : ''}"><button class="cfg-main" data-act="rec-edit" data-id="${esc(r.id)}"><span>${esc(r.name)}</span><span class="muted small">${fmt(r.amount)} · ${r.day}-го · ${esc(x.cat.get(r.category)?.name || '')}</span></button></div>`).join('') || '<p class="muted small">Пока пусто.</p>'}
+  </section>
+  ${sugg.length ? `<section class="card"><h3>Похоже на регулярные</h3><p class="muted small">Нашёл по операциям: одинаковая сумма примерно в одно число разных месяцев.</p>
+    ${sugg.map((g, i) => `<div class="cfg-row"><span class="cfg-main"><span>${esc(g.name)}</span><span class="muted small">${fmt(g.amount)} · ~${g.day}-го · ${g.months} мес. подряд</span></span><button class="btn small" data-act="rec-add-sugg" data-i="${i}">Добавить</button></div>`).join('')}
+  </section>` : ''}`;
+}
+
+function recSheet(r) {
+  const it = r || { day: 1 };
+  openSheet(`<form data-form="rec" data-id="${esc(it.id || '')}" class="cfgform" autocomplete="off">
+    <div class="sheet-h"><b>Регулярный платёж</b><button type="button" class="btn link" data-act="sheet-close">Закрыть</button></div>
+    <label>Название<input name="name" value="${esc(it.name || '')}" required></label>
+    <div class="row2"><label>Сумма<input name="amount" inputmode="decimal" value="${it.amount ?? ''}" required></label><label>Число месяца<input name="day" inputmode="numeric" value="${it.day ?? ''}" required></label></div>
+    <div class="row2"><label>Категория<select name="category">${S.config.categories.filter((c) => c.kind === 'out' && (!c.archived || c.id === it.category)).map((c) => `<option value="${c.id}" ${c.id === it.category ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
+    <label>Со счёта<select name="account">${accOptions(it.account || 'bills')}</select></label></div>
+    <label>Узнавать по комментарию (необязательно)<input name="match" value="${esc(it.match || '')}"></label>
+    <div class="sheet-actions">${it.id ? `<button type="button" class="btn danger" data-act="rec-del" data-id="${esc(it.id)}">Удалить</button>` : ''}<button class="btn primary grow" type="submit">Сохранить</button></div>
+  </form>`);
+}
+
+function recAction(act, b) {
+  if (act === 'rec-new') return recSheet(null);
+  if (act === 'rec-edit') return recSheet((S.config.recurring || []).find((r) => r.id === b.dataset.id));
+  if (act === 'rec-add-sugg') {
+    const g = C.detectRecurring(S.config, allTx())[+b.dataset.i];
+    return recSheet({ name: g.name, amount: g.amount, day: g.day, category: g.category, match: g.match });
+  }
+  if (act === 'rec-del') {
+    if (!confirmDel(b)) return;
+    return busy(async () => {
+      await saveConfig((d) => ({ ...d, recurring: (d.recurring || []).filter((r) => r.id !== b.dataset.id) }), 'регулярный платёж удалён');
+      closeSheet();
+      rerender();
+    });
+  }
+  if (act === 'upc-pay') {
+    if (b.dataset.kind === 'loan') return loanAction('loan-pay', b);
+    const r = (S.config.recurring || []).find((x) => x.id === b.dataset.id);
+    return txSheet(null, { type: 'expense', category: r.category, account: r.account || 'bills', amount: r.amount, note: r.match || r.name, date: b.dataset.date <= C.today() ? b.dataset.date : C.today() });
+  }
+}
+
+function submitRec(f) {
+  const fd = new FormData(f);
+  const id = f.dataset.id;
+  const v = { name: fd.get('name').trim(), amount: parseAmount(fd.get('amount')), day: Math.max(1, Math.min(31, parseInt(fd.get('day'), 10) || 1)), category: fd.get('category'), account: fd.get('account'), match: fd.get('match').trim() || undefined };
+  if (!Number.isFinite(v.amount) || v.amount <= 0) return toast('Введите сумму', 'err');
+  busy(async () => {
+    await saveConfig((d) => {
+      d.recurring = d.recurring || [];
+      let it = d.recurring.find((r) => r.id === id);
+      if (!it) {
+        it = { id: slug(v.name, new Set(d.recurring.map((r) => r.id))) };
+        d.recurring.push(it);
+      }
+      for (const [k, x] of Object.entries(v)) {
+        if (x === undefined) delete it[k];
+        else it[k] = x;
+      }
+      return d;
+    }, `регулярный платёж: ${v.name}`);
+    closeSheet();
+    toast('Сохранено');
+    rerender();
+  });
+}
+
+// ================= Удобство ввода =================
+
+const tplList = (type) => (S.config.templates || []).filter((t) => (t.type || 'expense') === type);
+
+function splitHTML(t) {
+  const cats = S.config.categories.filter((c) => c.kind === 'out' && !c.archived);
+  const rows = t.split.length ? t.split : [{ category: t.category, amount: '' }, { category: '', amount: '' }];
+  return `<div class="split"><div class="h3row"><b>Разбивка покупки</b><button type="button" class="btn link" data-act="split-add">+ строка</button></div>
+    ${rows.map((r, i) => `<div class="split-row"><select name="split_cat"><option value="">категория</option>${cats.map((c) => `<option value="${c.id}" ${c.id === r.category ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+      <input name="split_amt" inputmode="decimal" value="${esc(r.amount ?? '')}" placeholder="сумма"><button type="button" class="icon-btn sm" data-act="split-del" data-i="${i}" aria-label="Убрать">×</button></div>`).join('')}
+    <div class="split-left" id="splitleft"></div></div>`;
+}
+
+function updateSplitLeft() {
+  const el = $('#splitleft');
+  if (!el) return;
+  const total = parseAmount($('.amount').value) || 0;
+  const sum = $$('[name=split_amt]').reduce((s, i) => s + (parseAmount(i.value) || 0), 0);
+  const left = Math.round((total - sum) * 100) / 100;
+  el.textContent = left === 0 ? 'Сходится ✓' : left > 0 ? `Осталось разнести: ${fmt(left)}` : `Лишнее: ${fmt(-left)}`;
+  el.classList.toggle('bad', left !== 0);
+}
+
+function autoCat(note) {
+  if (!sheetState || sheetState.orig || sheetState.manualCat) return;
+  const t = sheetState.cur;
+  if (t.type !== 'expense' && t.type !== 'income') return;
+  const g = C.guessCategory(S.config, allTx(), note, t.type === 'income' ? 'in' : 'out');
+  const hint = $('#autohint');
+  if (!g) {
+    if (hint) hint.textContent = '';
+    return;
+  }
+  const r = $(`.txform input[name=category][value="${CSS.escape(g.category)}"]`);
+  if (r && !r.checked) {
+    r.checked = true;
+    const was = isLoanCat(t.category);
+    t.category = g.category;
+    if (g.account && $('.txform select[name=account]')) $('.txform select[name=account]').value = g.account;
+    if (was !== isLoanCat(g.category)) {
+      readSheetSafe();
+      drawSheet();
+    }
+  }
+  const msg = `Категория подобрана ${g.how === 'rule' ? 'по правилу' : 'по прошлым операциям'}: ${ix().cat.get(g.category)?.name}`;
+  sheetState.hint = msg;
+  if ($('#autohint')) $('#autohint').textContent = msg;
+}
+
+async function addMany(list, msg) {
+  const byM = {};
+  for (const t of list) (byM[C.monthOf(t.date)] ||= []).push(t);
+  for (const [ym, items] of Object.entries(byM)) {
+    const r = await S.repo.mutateJSON(`data/tx/${ym}.json`, (d) => ({ ...d, tx: C.sortTx([...(d.tx || []), ...items]) }), `app: ${msg}`, { month: ym, tx: [] });
+    S.months[ym] = { sha: r.sha, tx: r.data.tx };
+  }
+}
+
+// fn(t) → новая запись или null (удалить)
+async function mutateMany(ids, fn, msg) {
+  const months = new Set(allTx().filter((t) => ids.has(t.id)).map((t) => C.monthOf(t.date)));
+  for (const ym of months) {
+    const r = await S.repo.mutateJSON(`data/tx/${ym}.json`, (d) => ({ ...d, tx: (d.tx || []).map((t) => (ids.has(t.id) ? fn(t) : t)).filter(Boolean) }), `app: ${msg}`, { month: ym, tx: [] });
+    S.months[ym] = { sha: r.sha, tx: r.data.tx };
+  }
+}
+
+function selAction(act, b) {
+  if (act === 'sel-mode') {
+    S.selMode = !S.selMode;
+    S.sel = new Set();
+    return rerender();
+  }
+  if (act === 'sel') {
+    const id = b.dataset.id;
+    if (S.sel.has(id)) S.sel.delete(id);
+    else S.sel.add(id);
+    return rerender();
+  }
+  if (act === 'sel-all') {
+    const list = C.filterTx(S.config, allTx(), S.filter);
+    S.sel = S.sel.size === list.length ? new Set() : new Set(list.map((t) => t.id));
+    return rerender();
+  }
+  if (act === 'bulk-cat') {
+    return openSheet(`<form data-form="bulk-cat" class="cfgform"><div class="sheet-h"><b>Категория для ${S.sel.size} опер.</b><button type="button" class="btn link" data-act="sheet-close">Закрыть</button></div>
+      <label>Новая категория<select name="category">${S.config.categories.filter((c) => !c.archived).map((c) => `<option value="${c.id}">${esc(c.name)} (${c.kind === 'in' ? 'доход' : 'расход'})</option>`).join('')}</select></label>
+      <p class="muted small">Поменяю только у операций подходящего типа: категорию расхода — у расходов, дохода — у доходов.</p>
+      <button class="btn primary" type="submit">Применить</button></form>`);
+  }
+  if (act === 'bulk-tag') {
+    return openSheet(`<form data-form="bulk-tag" class="cfgform"><div class="sheet-h"><b>Тег для ${S.sel.size} опер.</b><button type="button" class="btn link" data-act="sheet-close">Закрыть</button></div>
+      <label>Добавить теги<input name="tags" placeholder="#отпуск2027" required></label>
+      <label class="check"><input type="checkbox" name="remove"> Наоборот, убрать эти теги</label>
+      <button class="btn primary" type="submit">Применить</button></form>`);
+  }
+  if (act === 'bulk-del') {
+    if (!confirmDel(b)) return;
+    const gone = allTx().filter((t) => S.sel.has(t.id));
+    return busy(async () => {
+      await mutateMany(new Set(S.sel), () => null, `удалено ${gone.length} операций`);
+      S.sel = new Set();
+      rerender();
+      toast(`Удалено: ${gone.length}`, '', { label: 'Отменить', run: () => busy(async () => { await addMany(gone, `возврат ${gone.length} операций`); toast('Вернул'); rerender(); }) });
+    });
+  }
+}
+
+function submitBulk(kind, fd) {
+  const ids = new Set(S.sel);
+  if (kind === 'bulk-cat') {
+    const cat = S.config.categories.find((c) => c.id === fd.get('category'));
+    const type = cat.kind === 'in' ? 'income' : 'expense';
+    let n = 0;
+    busy(async () => {
+      await mutateMany(ids, (t) => {
+        if (t.type !== type) return t;
+        n++;
+        const x = { ...t, category: cat.id };
+        if (!isLoanCat(cat.id)) {
+          delete x.loan;
+          delete x.prepay;
+        }
+        return x;
+      }, `категория «${cat.name}» для ${ids.size} операций`);
+      closeSheet();
+      toast(`Изменено: ${n}`);
+      rerender();
+    });
+  } else {
+    const tags = C.parseTags(fd.get('tags'));
+    const remove = !!fd.get('remove');
+    busy(async () => {
+      await mutateMany(ids, (t) => {
+        const cur = new Set(t.tags || []);
+        tags.forEach((g) => (remove ? cur.delete(g) : cur.add(g)));
+        const x = { ...t, tags: [...cur] };
+        if (!x.tags.length) delete x.tags;
+        return x;
+      }, `теги ${tags.join(', ')} для ${ids.size} операций`);
+      closeSheet();
+      toast('Готово');
+      rerender();
+    });
+  }
+}
+
+function inputAction(act, b) {
+  if (act === 'tpl-use') {
+    const tp = (S.config.templates || []).find((x) => x.id === b.dataset.id);
+    if (!tp) return;
+    const t = { id: C.newId(), date: C.today(), type: tp.type || 'expense', amount: tp.amount, account: tp.account || S.lastAcc, category: tp.category, note: tp.note, tags: tp.tags, src: 'app', ts: new Date().toISOString() };
+    if (!(tp.amount > 0)) {
+      Object.assign(sheetState.cur, { ...t, amount: undefined, id: undefined, src: undefined, ts: undefined });
+      return drawSheet();
+    }
+    for (const k of Object.keys(t)) if (t[k] === undefined) delete t[k];
+    return busy(async () => {
+      await saveTx(t);
+      closeSheet();
+      rerender();
+      toast(`Добавлено: ${tp.name} ${fmt(tp.amount)}`, '', { label: 'Отменить', run: () => busy(async () => { await removeTx(t); toast('Отменено'); rerender(); }) });
+    });
+  }
+  if (act === 'tpl-save') {
+    const t = readSheet();
+    if (!t.category) return toast('Сначала выберите категорию', 'err');
+    const name = t.note || ix().cat.get(t.category)?.name || 'Шаблон';
+    const tp = { name, type: t.type, amount: t.amount > 0 ? t.amount : undefined, category: t.category, account: t.account, note: t.note, tags: t.tags };
+    return busy(async () => {
+      await saveConfig((d) => {
+        d.templates = d.templates || [];
+        tp.id = slug(name, new Set(d.templates.map((x) => x.id)));
+        for (const k of Object.keys(tp)) if (tp[k] === undefined) delete tp[k];
+        d.templates.push(tp);
+        return d;
+      }, `шаблон: ${name}`);
+      toast(`Шаблон «${name}» сохранён`);
+      drawSheet();
+    });
+  }
+  if (act === 'split-on') {
+    readSheetSafe();
+    sheetState.cur.split = [];
+    drawSheet();
+    return updateSplitLeft();
+  }
+  if (act === 'split-add' || act === 'split-del') {
+    readSheetSafe();
+    const sp = sheetState.cur.split;
+    if (act === 'split-add') sp.push({ category: '', amount: '' });
+    else sp.splice(+b.dataset.i, 1);
+    if (!sp.length) delete sheetState.cur.split;
+    drawSheet();
+    return updateSplitLeft();
+  }
+  if (act === 'backup') {
+    const data = { exported: new Date().toISOString(), config: S.config, months: Object.fromEntries(Object.entries(S.months).map(([k, v]) => [k, v.tx])), plans: Object.fromEntries(Object.entries(S.plans || {}).map(([k, v]) => [k, v.data])) };
+    return download(`finance_backup_${C.today()}.json`, JSON.stringify(data, null, 2), 'application/json');
+  }
+  if (act === 'xlsx') return exportXlsx();
+  if (act === 'lst-new') return lstSheet(b.dataset.list, null);
+  if (act === 'lst-edit') return lstSheet(b.dataset.list, b.dataset.id);
+  if (act === 'lst-del') {
+    if (!confirmDel(b)) return;
+    const list = b.dataset.list;
+    return busy(async () => {
+      await saveConfig((d) => ({ ...d, [list]: (d[list] || []).filter((x) => x.id !== b.dataset.id) }), `${list}: удалено ${b.dataset.id}`);
+      closeSheet();
+      rerender();
+    });
+  }
+}
+
+function exportXlsx() {
+  const [from, to] = rangeOf(S.range);
+  const x = ix();
+  const tx = C.sortTx(allTx().filter((t) => C.inRange(t, from, to)));
+  const typeName = { expense: 'Расход', income: 'Доход', transfer: 'Перевод', alloc: 'Распределение', adjust: 'Корректировка' };
+  const ops = [['Дата', 'Тип', 'Сумма', 'Категория', 'Счёт', 'Куда', 'Конверт', 'Комментарий', 'Теги'],
+    ...tx.map((t) => [t.date, typeName[t.type], t.type === 'expense' ? -t.amount : t.type === 'adjust' ? t.delta : t.amount, x.cat.get(t.category)?.name || '', x.acc.get(t.account)?.name || '', x.acc.get(t.to)?.name || x.env.get(t.to_envelope)?.name || '', x.env.get(t.type === 'expense' ? C.envelopeForExpense(S.config, t) : t.envelope)?.name || '', t.note || '', (t.tags || []).map((g) => '#' + g).join(' ')])];
+  const tot = C.totals(allTx(), from, to);
+  const cats = [['Категория', 'Сумма', 'Доля, %', 'Прошлый период'], ...C.categoryCompare(S.config, allTx(), from, to).map((c) => [c.name, c.value, tot.expense ? Math.round((c.value / tot.expense) * 1000) / 10 : 0, c.prev])];
+  const months = C.monthsInRange(from, to);
+  const inc = C.byMonth(allTx(), months, (t) => t.type === 'income'), exp = C.byMonth(allTx(), months);
+  const bym = [['Месяц', 'Доходы', 'Расходы', 'Итог'], ...months.map((m, i) => [m, inc[i].value, exp[i].value, Math.round((inc[i].value - exp[i].value) * 100) / 100])];
+  const R = C.compute(S.config, allTx());
+  const env = [['Счёт', 'Конверт', 'Остаток'], ...S.config.accounts.flatMap((a) => [[a.name, '', R.money[a.id] || 0], ...[...x.env.values()].filter((e) => e.account === a.id && (R.budget[e.id] || 0) !== 0).map((e) => ['', e.name, R.budget[e.id]])])];
+  const summary = [['Показатель', 'Значение'], ['Период', `${from} — ${to}`], ['Пришло', tot.income], ['Потрачено', tot.expense], ['Итог', tot.net], ['Всего денег сейчас', R.total]];
+  const blob = makeXlsx([
+    { name: 'Сводка', rows: summary, widths: [24, 22] },
+    { name: 'Операции', rows: ops, widths: [11, 14, 12, 20, 14, 14, 18, 30, 16] },
+    { name: 'Категории', rows: cats, widths: [24, 12, 10, 16] },
+    { name: 'По месяцам', rows: bym, widths: [10, 12, 12, 12] },
+    { name: 'Остатки', rows: env, widths: [16, 20, 12] },
+  ]);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `finance_${from}_${to}.xlsx`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+// ---------- правила и шаблоны ----------
+
+function renderLst(list) {
+  const x = ix();
+  const items = S.config[list] || [];
+  const isR = list === 'rules';
+  return `${back}<section class="card"><div class="h3row"><h3>${isR ? 'Правила' : 'Шаблоны'}</h3><button class="btn link" data-act="lst-new" data-list="${list}">+ Добавить</button></div>
+    <p class="muted small">${isR ? 'Если комментарий содержит текст правила, категория подставится сама. Их же используют дот и основной помощник.' : 'Кнопки в окне добавления: тап — и операция записана. Без суммы — только заполнит форму.'}</p>
+    ${items.map((r) => `<div class="cfg-row"><button class="cfg-main" data-act="lst-edit" data-list="${list}" data-id="${esc(r.id)}"><span>${esc(isR ? `«${r.match}»` : r.name)}</span><span class="muted small">${esc(x.cat.get(r.category)?.name || '')}${r.amount ? ' · ' + fmt(r.amount) : ''}${r.account ? ' · ' + esc(x.acc.get(r.account)?.name || '') : ''}</span></button></div>`).join('') || '<p class="muted small">Пока пусто.</p>'}
+  </section>`;
+}
+
+function lstSheet(list, id) {
+  const isR = list === 'rules';
+  const it = (S.config[list] || []).find((x) => x.id === id) || { type: 'expense' };
+  const cats = S.config.categories.filter((c) => !c.archived || c.id === it.category);
+  openSheet(`<form data-form="lst" data-list="${list}" data-id="${esc(id || '')}" class="cfgform" autocomplete="off">
+    <div class="sheet-h"><b>${isR ? 'Правило' : 'Шаблон'}</b><button type="button" class="btn link" data-act="sheet-close">Закрыть</button></div>
+    ${isR ? `<label>Если комментарий содержит<input name="match" value="${esc(it.match || '')}" required placeholder="пятёрочка"></label>`
+      : `<label>Название кнопки<input name="name" value="${esc(it.name || '')}" required placeholder="Метро"></label>
+         <div class="row2"><label>Сумма<input name="amount" inputmode="decimal" value="${it.amount ?? ''}" placeholder="необязательно"></label>
+         <label>Тип<select name="type"><option value="expense" ${it.type !== 'income' ? 'selected' : ''}>расход</option><option value="income" ${it.type === 'income' ? 'selected' : ''}>доход</option></select></label></div>
+         <label>Комментарий<input name="note" value="${esc(it.note || '')}"></label>`}
+    <label>Категория<select name="category">${cats.map((c) => `<option value="${c.id}" ${c.id === it.category ? 'selected' : ''}>${esc(c.name)} (${c.kind === 'in' ? 'доход' : 'расход'})</option>`).join('')}</select></label>
+    <label>Счёт${isR ? ' (необязательно)' : ''}<select name="account">${isR ? '<option value="">не менять</option>' : ''}${accOptions(it.account || (isR ? '' : 'card'))}</select></label>
+    <div class="sheet-actions">${id ? `<button type="button" class="btn danger" data-act="lst-del" data-list="${list}" data-id="${esc(id)}">Удалить</button>` : ''}<button class="btn primary grow" type="submit">Сохранить</button></div>
+  </form>`);
+}
+
+function submitLst(f) {
+  const fd = new FormData(f);
+  const list = f.dataset.list, id = f.dataset.id;
+  const isR = list === 'rules';
+  const v = isR
+    ? { match: fd.get('match').trim(), category: fd.get('category'), account: fd.get('account') || undefined }
+    : { name: fd.get('name').trim(), amount: num(fd.get('amount')), type: fd.get('type'), note: fd.get('note').trim() || undefined, category: fd.get('category'), account: fd.get('account') || undefined };
+  const cat = S.config.categories.find((c) => c.id === v.category);
+  if (!isR && cat && (cat.kind === 'in') !== (v.type === 'income')) return toast('Категория не подходит к типу', 'err');
+  busy(async () => {
+    await saveConfig((d) => {
+      d[list] = d[list] || [];
+      let it = d[list].find((x) => x.id === id);
+      if (!it) {
+        it = { id: slug(isR ? v.match : v.name, new Set(d[list].map((x) => x.id))) };
+        d[list].push(it);
+      }
+      for (const [k, x] of Object.entries(v)) {
+        if (x === undefined || x === '') delete it[k];
+        else it[k] = x;
+      }
+      return d;
+    }, `${isR ? 'правило' : 'шаблон'}: ${isR ? v.match : v.name}`);
+    closeSheet();
+    toast('Сохранено');
+    rerender();
+  });
 }
