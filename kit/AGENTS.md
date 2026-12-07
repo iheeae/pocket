@@ -15,6 +15,7 @@
 - `q` — вопрос владельцу, `a` — ответ. `tags` — теги, `group` — части одной покупки. Платёж по кредиту: категория с `loan: true`, поля `loan` и `prepay` (`term`/`payment`).
 - `config.json`: `accounts`, `envelopes`, `categories`, `loans`, `recurring`, `rules`, `templates`, `defaults`, `opening`, `period_days`, `period_income_min`.
 - Планы `plans/ГГГГ-ММ-ДД.json`: `{date, title, income, note, items:[{id, kind: transfer|alloc|expense, amount, …, done, tx}]}`.
+- Проценты по накопительным: у счёта `rate`, `accrual` (`daily`/`min`), `payout` (`daily`/`monthly`), `payout_day`, `interest_from`, `interest_auto`. Приложение считает их по остаткам и пишет доходом категории с `interest: true` и `src: "auto"` (одна запись за расчётный период; при ежедневной выплате — одна за месяц). При разборе выписки банковские начисления процентов за тот же период заменяют записи `src: "auto"` (удалить расчётную, добавить фактическую одной суммой за период), чтобы не было двойного счёта.
 - Логика расчёта — `tools/core.mjs` (копия ядра приложения). Проверка — `node tools/fin.mjs check`.
 
 ## Нельзя

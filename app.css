@@ -442,3 +442,8 @@ details > *:not(summary) { animation: fadeUp .25s var(--ease-out) both; }
   .top { padding-left: calc(50% - 360px + 12px); padding-right: calc(50% - 360px + 12px); }
   #nav { padding-left: calc(50% - 360px); padding-right: calc(50% - 360px); }
 }
+.intl { font-size: 12.5px; color: var(--text-2); margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); line-height: 1.5; }
+.intl b { color: var(--pos); }
+fieldset.intr { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px 2px; margin: 0 0 10px; }
+fieldset.intr legend { padding: 0 6px; font-size: 13px; color: var(--text-2); }
+input:disabled { opacity: .6; }

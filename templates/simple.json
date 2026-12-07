@@ -29,7 +29,8 @@
       "name": "Накопления",
       "kind": "savings",
       "accrual": "daily",
-      "icon": "🏦"
+      "icon": "🏦",
+      "payout": "monthly"
     }
   ],
   "envelopes": [
@@ -228,7 +229,8 @@
       "id": "interest",
       "name": "Проценты",
       "kind": "in",
-      "icon": "📈"
+      "icon": "📈",
+      "interest": true
     },
     {
       "id": "refund",

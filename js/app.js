@@ -5,7 +5,7 @@ import { $, $$, esc, toast, download, parseAmount, openSheet, closeSheet } from 
 import { makeXlsx } from './xlsx.js';
 import { barsHTML, applyWidths, columnsSVG, attachTooltip, lineSVG, attachLineTooltip, barsSVG, legendHTML, calendarHTML } from './charts.js';
 
-const APP_VERSION = '1.1.1';
+const APP_VERSION = '1.2.0';
 const LOCK_AFTER_MS = 5 * 60 * 1000;
 
 // Защита от встраивания в чужие страницы.
@@ -131,6 +131,15 @@ async function start(repo) {
   }
 }
 
+async function autoInterest() {
+  const list = C.pendingInterest(S.config, allTx()).filter((p) => p.auto);
+  if (!list.length) return;
+  const cat = C.interestCategory(S.config);
+  const ts = new Date().toISOString();
+  await addMany(list.map((p) => ({ id: C.newId(), date: p.date, type: 'income', amount: p.amount, account: p.account, category: cat, note: `проценты ${C.fmtDate(p.from)} — ${C.fmtDate(p.to)} (расчёт)`, src: 'auto', ts })), `проценты по расчёту (${list.length})`);
+  toast(`Записал проценты: +${fmt(list.reduce((s, p) => s + p.amount, 0))}`);
+}
+
 async function loadAll() {
   const cfg = await S.repo.getJSON('data/config.json');
   if (!cfg) throw Object.assign(new Error('empty'), { empty: true });
@@ -142,6 +151,11 @@ async function loadAll() {
     if (p) S.months[files[i].name.slice(0, 7)] = { sha: p.sha, tx: p.data.tx || [] };
   });
   await loadPlans();
+  try {
+    await autoInterest();
+  } catch (e) {
+    console.warn('проценты', e);
+  }
 }
 
 function fail(e) {
@@ -290,6 +304,7 @@ function renderHome() {
   </section>` : ''}
 
 
+  ${interestCard()}
   ${planCard()}
   <section class="card">
     <h3>Можно тратить</h3>
@@ -368,6 +383,7 @@ function renderEnv() {
       const real = [...x.env.values()].filter((e) => e.account === a.id && e.type !== 'unalloc' && (!e.archived || nz(e)));
       const envs = [...x.env.values()].filter((e) => e.account === a.id && (e.type !== 'unalloc' ? (!e.archived || nz(e)) : nz(e) || real.length > 1));
       if (a.archived && !R.money[a.id]) return '';
+      const ic = C.interestCalc(S.config, allTx(), a);
       const gap = R.gaps.find((g) => g.account === a.id);
       if (a.kind === 'cash' && !R.money[a.id] && !gap) return '';
       const single = envs.length === 1 && envs[0].id === C.defaultEnvelope(S.config, a.id);
@@ -378,6 +394,7 @@ function renderEnv() {
         ${single ? (g ? `<button class="env solo" data-act="env" data-id="${esc(envs[0].id)}"><span class="prog"><span class="prog-fill" data-w="${(g.pct * 100).toFixed(1)}"></span></span>
             <span class="env-sub">цель ${fmt(g.target)}${g.left ? ` · осталось ${fmt(g.left)}` : ' · собрано'}${g.perPeriod ? ` · по ${fmt(g.perPeriod)} за период` : ''}</span>${goalLine(envs[0])}</button>` : '')
           : envRows(envs, R, st, true)}
+        ${ic ? interestLine(a, ic) : ''}
       </section>`;
     })
     .join('');
@@ -754,6 +771,17 @@ function onClick(e) {
       closeSheet();
       rerender();
       break;
+    case 'int-rec': {
+      const list = C.pendingInterest(S.config, allTx()).filter((p) => !p.auto);
+      const cat = C.interestCategory(S.config);
+      const ts = new Date().toISOString();
+      busy(async () => {
+        await addMany(list.map((p) => ({ id: C.newId(), date: p.date, type: 'income', amount: p.amount, account: p.account, category: cat, note: `проценты ${C.fmtDate(p.from)} — ${C.fmtDate(p.to)} (расчёт)`, src: 'auto', ts })), `проценты по расчёту (${list.length})`);
+        toast('Проценты записаны');
+        rerender();
+      });
+      break;
+    }
     case 'tagf':
       S.filter = { tag: b.dataset.id, ...rangeFilter() };
       go('ops');
@@ -855,6 +883,17 @@ function readSheetSafe() {
 }
 
 function onChange(e) {
+  if (e.target.matches('[data-acc-redraw]')) {
+    const f = e.target.form;
+    const fd = new FormData(f);
+    const id = f.dataset.id || null;
+    const base = S.config.accounts.find((a) => a.id === id) || {};
+    const over = { ...base };
+    for (const k of ['name', 'kind', 'rate', 'accrual', 'payout', 'payout_day', 'interest_from', 'note', 'icon']) if (fd.has(k)) over[k] = fd.get(k);
+    over.interest_auto = !!fd.get('interest_auto');
+    cfgSheet('acc', id, null, over);
+    return;
+  }
   if (e.target.matches('[data-plan-kind]')) {
     $('#pi-fields').innerHTML = planFields(e.target.value);
     return;
@@ -1228,7 +1267,7 @@ function cfgSheet(kind, id, sub, override) {
       ${item.type === 'reserve' ? `<label>Цель подушки, месяцев расходов<input name="target_months" inputmode="numeric" value="${item.target_months ?? ''}"></label>` : ''}
       <label>Заметка<input name="note" value="${esc(item.note || '')}" maxlength="200"></label>`;
   } else {
-    item = isNew ? { kind: 'savings', accrual: 'min' } : S.config.accounts.find((a) => a.id === id);
+    item = override || (isNew ? { kind: 'savings', accrual: 'min', payout: 'monthly' } : S.config.accounts.find((a) => a.id === id));
     const envs = S.config.envelopes.filter((e) => e.account === item.id && !e.archived);
     body = `
       <div class="row-ico"><label>Иконка<input name="icon" value="${esc(item.icon || '')}" maxlength="8" placeholder="🙂"></label>
@@ -1237,7 +1276,16 @@ function cfgSheet(kind, id, sub, override) {
         <label>Вид<select name="kind">${Object.entries(KIND_NAMES).map(([k, n]) => `<option value="${k}" ${item.kind === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
         <label>Ставка, % годовых<input name="rate" inputmode="decimal" value="${item.rate ?? ''}" placeholder="нет"></label>
       </div>
-      <label>Проценты<select name="accrual">${Object.entries(ACCRUAL_NAMES).map(([k, n]) => `<option value="${k}" ${(item.accrual || '') === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+      <fieldset class="intr"><legend>Проценты</legend>
+        <label>Начисляются<select name="accrual" data-acc-redraw>${Object.entries(ACCRUAL_NAMES).map(([k, n]) => `<option value="${k}" ${(item.accrual || '') === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+        <div class="row2">
+          <label>Выплата<select name="payout" data-acc-redraw><option value="monthly" ${item.payout !== 'daily' ? 'selected' : ''}>раз в месяц</option><option value="daily" ${item.payout === 'daily' ? 'selected' : ''}>каждый день</option></select></label>
+          ${item.payout === 'daily' ? '<label>Число выплаты<input disabled value="каждый день"></label>' : `<label>Число выплаты<input name="payout_day" inputmode="numeric" value="${item.payout_day ?? ''}" placeholder="например, 1"></label>`}
+        </div>
+        <label>Считать проценты с даты<input type="date" name="interest_from" value="${esc(item.interest_from || '')}"></label>
+        <label class="check"><input type="checkbox" name="interest_auto" ${item.interest_auto ? 'checked' : ''}> Записывать проценты сами, без подтверждения</label>
+        <p class="muted small">Ежедневный остаток — процент на остаток каждого дня. Минимальный — на наименьший остаток на начало дня за расчётный период (от прошлой выплаты до дня перед следующей): снял деньги — база уменьшилась на весь период. При ежедневной выплате проценты капитализируются, в учёт пишутся одной суммой за месяц.</p>
+      </fieldset>
       ${!isNew ? `<label>Куда падают деньги по умолчанию<select name="default_envelope"><option value="">Нераспределено</option>${envs.map((e) => `<option value="${e.id}" ${item.default_envelope === e.id ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</select></label>` : `<label class="check"><input type="checkbox" name="mk_env" checked> Сразу создать одноимённый конверт-цель</label>`}
       <label>Заметка<input name="note" value="${esc(item.note || '')}" maxlength="200"></label>`;
   }
@@ -1289,6 +1337,10 @@ async function submitCfg(f) {
     patch.kind = fd.get('kind');
     opt('rate', num(fd.get('rate')));
     opt('accrual', fd.get('accrual'));
+    opt('payout', fd.get('accrual') ? fd.get('payout') : undefined);
+    opt('payout_day', fd.get('payout') === 'monthly' && fd.get('accrual') ? Math.max(1, Math.min(31, parseInt(fd.get('payout_day'), 10) || 0)) || undefined : undefined);
+    opt('interest_from', fd.get('interest_from'));
+    patch.interest_auto = fd.get('interest_auto') ? true : undefined;
     if (fd.has('default_envelope')) opt('default_envelope', fd.get('default_envelope'));
     opt('note', (fd.get('note') || '').trim());
     mkEnv = !id && !!fd.get('mk_env');
@@ -1920,7 +1972,7 @@ function planCard() {
 function forecastCard() {
   const f = C.forecast(S.config, allTx(), 3);
   return `<section class="card"><h3>Прогноз денег</h3>
-    <p class="muted small">Если доходы и траты будут как в среднем (${esc(f.basis)}): +${fmt(f.income)} / −${fmt(f.expense)} в месяц.</p>
+    <p class="muted small">Если доходы и траты будут как в среднем (${esc(f.basis)}): +${fmt(f.income)} / −${fmt(f.expense)} в месяц${f.interest ? `, в т.ч. проценты по накопительным ≈ ${fmt(f.interest)}` : ''}.</p>
     ${f.rows.map((r) => `<div class="fc"><span>конец ${M_GEN[+r.month.slice(5) - 1]}</span><b class="${r.balance < 0 ? 'neg' : ''}">${fmt(r.balance)}</b></div>`).join('')}
   </section>`;
 }
@@ -2487,4 +2539,29 @@ async function initRepo(fd) {
     }
   }
   await S.repo.putJSON('data/config.json', tpl, undefined, 'init: стартовая структура');
+}
+
+// ================= Проценты =================
+
+function interestLine(a, ic) {
+  if (ic.needsDay) return `<div class="intl warn-t">${a.rate}% · укажи число выплаты процентов в настройках счёта (✎)</div>`;
+  const parts = [`${a.rate}% годовых, ${a.accrual === 'min' ? 'на минимальный остаток' : 'на ежедневный остаток'}`];
+  parts.push(`накапало с ${C.fmtDate(ic.current.from)}: <b>+${fmt(ic.current.accrued)}</b>`);
+  if (a.accrual === 'min' && ic.current.minBase != null) parts.push(`мин. остаток периода ${fmt(ic.current.minBase)}`);
+  parts.push(`≈ +${fmt(ic.perMonth)} в месяц`);
+  if (ic.nextPayout) parts.push(`выплата ${a.payout === 'daily' ? 'каждый день' : C.fmtDate(ic.nextPayout)}`);
+  return `<div class="intl">💰 ${parts.join(' · ')}</div>`;
+}
+
+function interestCard() {
+  const list = C.pendingInterest(S.config, allTx()).filter((p) => !p.auto);
+  if (!list.length) return '';
+  const x = ix();
+  const total = list.reduce((s, p) => s + p.amount, 0);
+  return `<section class="card">
+    <div class="h3row"><h3>Проценты по расчёту</h3><b class="pos">+${fmt(total)}</b></div>
+    <p class="muted small">Выплаты, которых ещё нет в учёте. Сумма посчитана по остаткам; когда придёт выписка, заменю расчёт на точную цифру банка.</p>
+    ${list.map((p) => `<div class="fc"><span>${esc(withIco(x.acc.get(p.account)))} · ${C.fmtDate(p.date)}</span><b>+${fmt(p.amount)}</b></div>`).join('')}
+    <div class="toolbar"><button class="btn primary small" data-act="int-rec">Записать</button></div>
+  </section>`;
 }

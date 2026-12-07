@@ -628,6 +628,12 @@ export function forecast(config, txs, n = 3, at = today()) {
     exp = (t.expense / days) * 30.4;
     basis = `${days} дн. учёта — прогноз грубый`;
   }
+  // проценты по накопительным: при текущих остатках
+  const intr = config.accounts.reduce((sum, acc) => {
+    if (acc.archived || !acc.rate || !acc.accrual) return sum;
+    return sum + (Math.max(0, R.money[acc.id] || 0) * acc.rate) / 100 / 12;
+  }, 0);
+  if (!txs.some((t) => t.src === 'auto' || (t.type === 'income' && t.category === interestCategory(config)))) inc += intr;
   const rows = [];
   let bal = R.total;
   let y = +at.slice(0, 4), m = +at.slice(5, 7);
@@ -639,7 +645,7 @@ export function forecast(config, txs, n = 3, at = today()) {
     m += 1;
     if (m === 13) { m = 1; y += 1; }
   }
-  return { rows, basis, income: round2(inc), expense: round2(exp) };
+  return { rows, basis, income: round2(inc), expense: round2(exp), interest: round2(intr) };
 }
 
 // Когда соберётся цель при текущем темпе (по изменению конверта за 90 дней).
@@ -742,4 +748,140 @@ export function spendByTag(txs, from, to) {
     for (const g of t.tags || []) m.set(g, round2((m.get(g) || 0) + t.amount));
   }
   return [...m.entries()].map(([id, value]) => ({ id, name: '#' + id, value })).sort((a, b) => b.value - a.value);
+}
+
+// ================= Проценты по накопительным счетам =================
+// account: { rate (% годовых), accrual: 'daily' | 'min', payout: 'daily' | 'monthly', payout_day, interest_from?, interest_auto? }
+// daily — проценты на остаток каждого дня; min — на наименьший остаток на начало дня за расчётный период.
+// payout daily — выплата каждый день (капитализация), в учёт пишется одной суммой за месяц;
+// payout monthly — выплата в payout_day, расчётный период — от прошлой выплаты до дня перед этой.
+
+export const interestCategory = (config) => (config.categories.find((c) => c.interest && !c.archived) || config.categories.find((c) => c.id === 'interest'))?.id;
+
+const daysInYear = (d) => {
+  const y = +d.slice(0, 4);
+  return (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0 ? 366 : 365;
+};
+
+// Остаток счёта на конец каждого дня.
+export function accountBalances(config, txs, accId, from, to) {
+  const op = config.opening || { balances: {} };
+  let v = (op.date && op.date <= from) || !op.date ? op.balances?.[accId] || 0 : 0;
+  const delta = new Map();
+  const add = (d, x) => delta.set(d, (delta.get(d) || 0) + x);
+  for (const t of txs) {
+    if (op.date && t.date < op.date) continue;
+    if (t.type === 'income' && t.account === accId) add(t.date, t.amount);
+    else if (t.type === 'expense' && t.account === accId) add(t.date, -t.amount);
+    else if (t.type === 'adjust' && t.account === accId) add(t.date, t.delta);
+    else if (t.type === 'transfer') {
+      if (t.account === accId) add(t.date, -t.amount);
+      if (t.to === accId) add(t.date, t.amount);
+    }
+  }
+  if (op.date && op.date > from) {
+    // входящий остаток считаем лежащим на счёте уже на начало дня старта
+    add(addDays(op.date, -1), op.balances?.[accId] || 0);
+  }
+  for (const [d, x] of delta) if (d < from) v += x;
+  const out = new Map();
+  for (const d of daysBetween(from, to)) {
+    v = round2(v + (delta.get(d) || 0));
+    out.set(d, v);
+  }
+  return out;
+}
+
+function payoutDates(acc, from, to) {
+  // даты выплат, попадающие в (from, to]
+  const out = [];
+  if (acc.payout === 'daily') {
+    // для учёта: одна запись в последний день месяца
+    for (const m of monthsInRange(from, to)) {
+      const end = `${m}-${String(new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7), 0)).getUTCDate()).padStart(2, '0')}`;
+      if (end > from && end <= to) out.push(end);
+    }
+    return out;
+  }
+  const day = acc.payout_day;
+  if (!day) return out;
+  for (const m of monthsInRange(from, addDays(to, 31))) {
+    const dim = new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7), 0)).getUTCDate();
+    const d = `${m}-${String(Math.min(day, dim)).padStart(2, '0')}`;
+    if (d > from && d <= to) out.push(d);
+  }
+  return out;
+}
+
+// Проценты за отрезок [a, b] (включительно) по остаткам bal.
+function periodInterest(acc, bal, a, b, prevEnd) {
+  const r = (acc.rate || 0) / 100;
+  if (!r || a > b) return { amount: 0, base: 0 };
+  const days = daysBetween(a, b);
+  if (acc.accrual === 'min') {
+    // остаток на начало дня = остаток на конец предыдущего
+    let min = Infinity, prev = prevEnd;
+    for (const d of days) {
+      min = Math.min(min, prev ?? bal.get(d) ?? 0);
+      prev = bal.get(d);
+    }
+    min = Math.max(0, min === Infinity ? 0 : min);
+    return { amount: round2((min * r * days.length) / daysInYear(a)), base: min };
+  }
+  // ежедневный остаток; при ежедневной выплате — с капитализацией внутри периода
+  let sum = 0;
+  for (const d of days) {
+    const base = Math.max(0, (bal.get(d) ?? 0) + (acc.payout === 'daily' ? sum : 0));
+    sum += (base * r) / daysInYear(d);
+  }
+  return { amount: round2(sum), base: null };
+}
+
+export function interestCalc(config, txs, acc, at = today()) {
+  if (!acc.rate || !acc.accrual) return null;
+  const start0 = [acc.interest_from, config.opening?.date].filter(Boolean).sort().pop() || at;
+  if (start0 > at) return null;
+  const bal = accountBalances(config, txs, acc.id, addDays(start0, -1), addDays(at, 400));
+  const cat = interestCategory(config);
+  const recorded = txs.filter((t) => t.type === 'income' && t.account === acc.id && t.category === cat);
+  const periods = [];
+  let a = start0;
+  const pays = payoutDates(acc, start0, at);
+  for (const p of pays) {
+    const end = acc.payout === 'daily' ? p : addDays(p, -1);
+    const { amount, base } = periodInterest(acc, bal, a, end, bal.get(addDays(a, -1)));
+    const rec = recorded.find((t) => t.date >= addDays(p, -3) && t.date <= addDays(p, 5));
+    periods.push({ from: a, to: end, payout: acc.payout === 'daily' ? p : p, amount, base, recorded: !!rec, txId: rec?.id });
+    a = acc.payout === 'daily' ? addDays(p, 1) : p;
+  }
+  // текущий период: начислено к сегодняшнему дню
+  const cur = periodInterest(acc, bal, a, at, bal.get(addDays(a, -1)));
+  const next = payoutDates(acc, at, addDays(at, 62))[0] || null;
+  const curBal = bal.get(at) ?? 0;
+  const r = acc.rate / 100;
+  return {
+    periods,
+    current: { from: a, accrued: cur.amount, minBase: cur.base },
+    nextPayout: next,
+    perMonth: round2((Math.max(0, curBal) * r) / 12),
+    perYear: round2(Math.max(0, curBal) * (acc.payout === 'daily' ? (1 + r / 365) ** 365 - 1 : (1 + r / 12) ** 12 - 1)),
+    needsDay: acc.payout !== 'daily' && !acc.payout_day,
+  };
+}
+
+// Неучтённые выплаты процентов по всем счетам → готовые операции.
+export function pendingInterest(config, txs, at = today()) {
+  const cat = interestCategory(config);
+  if (!cat) return [];
+  const out = [];
+  for (const acc of config.accounts) {
+    if (acc.archived) continue;
+    const c = interestCalc(config, txs, acc, at);
+    if (!c) continue;
+    for (const p of c.periods) {
+      if (p.recorded || p.amount < 0.01) continue;
+      out.push({ account: acc.id, auto: !!acc.interest_auto, date: p.payout, amount: p.amount, from: p.from, to: p.to });
+    }
+  }
+  return out;
 }

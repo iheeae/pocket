@@ -24,7 +24,8 @@
       "kind": "savings",
       "accrual": "daily",
       "default_envelope": "food",
-      "icon": "🍽"
+      "icon": "🍽",
+      "payout": "monthly"
     },
     {
       "id": "bills",
@@ -32,7 +33,8 @@
       "kind": "savings",
       "accrual": "daily",
       "default_envelope": "bills",
-      "icon": "📌"
+      "icon": "📌",
+      "payout": "monthly"
     },
     {
       "id": "reserve",
@@ -40,14 +42,16 @@
       "kind": "savings",
       "accrual": "min",
       "default_envelope": "reserve",
-      "icon": "🛟"
+      "icon": "🛟",
+      "payout": "monthly"
     },
     {
       "id": "goals",
       "name": "Цели",
       "kind": "savings",
       "accrual": "min",
-      "icon": "🎯"
+      "icon": "🎯",
+      "payout": "monthly"
     },
     {
       "id": "cash",
@@ -266,7 +270,8 @@
       "id": "interest",
       "name": "Проценты",
       "kind": "in",
-      "icon": "📈"
+      "icon": "📈",
+      "interest": true
     },
     {
       "id": "refund",
