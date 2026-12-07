@@ -195,6 +195,9 @@ export function inRange(t, from, to) {
   return (!from || t.date >= from) && (!to || t.date <= to);
 }
 
+// источники записей: у разных владельцев голосовой ввод и ассистент могут называться по-разному
+const SRC_GROUPS = { agent: ['agent', 'dot'], assistant: ['assistant', 'claude'] };
+
 export function filterTx(config, txs, f = {}) {
   const q = (f.q || '').trim().toLowerCase().replace(/ё/g, 'е');
   return sortTx(txs).reverse().filter((t) => {
@@ -207,7 +210,7 @@ export function filterTx(config, txs, f = {}) {
       if (!envs.includes(f.envelope)) return false;
     }
     if (f.questions && !(t.q && !t.a)) return false;
-    if (f.src && (t.src || 'app') !== f.src) return false;
+    if (f.src && !(SRC_GROUPS[f.src] || [f.src]).includes(t.src || 'app')) return false;
     if (f.tag && !(t.tags || []).includes(f.tag)) return false;
     if (f.min && (t.amount ?? Math.abs(t.delta)) < f.min) return false;
     if (f.max && (t.amount ?? Math.abs(t.delta)) > f.max) return false;

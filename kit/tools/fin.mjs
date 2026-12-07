@@ -2,7 +2,7 @@
 // CLI учёта. Запуск из корня репозитория: node tools/fin.mjs <команда>
 //   check                 — проверить config и все операции (код выхода 1 при ошибках)
 //   balance               — остатки по счетам и конвертам, расхождения и нужные переводы
-//   add <file.json|->     — добавить операции из JSON-массива (src по умолчанию claude)
+//   add <file.json|->     — добавить операции из JSON-массива (src по умолчанию assistant)
 //   report <from> <to>    — сводка трат за период
 import fs from 'node:fs';
 import path from 'node:path';
@@ -123,7 +123,7 @@ function add(file) {
   const items = [].concat(JSON.parse(raw));
   const byMonth = {};
   for (const it of items) {
-    const t = { id: it.id || C.newId(new Date(it.date + 'T12:00:00Z')), src: 'claude', ts: new Date().toISOString(), ...it };
+    const t = { id: it.id || C.newId(new Date(it.date + 'T12:00:00Z')), src: 'assistant', ts: new Date().toISOString(), ...it };
     (byMonth[C.monthOf(t.date)] ||= []).push(t);
   }
   const months = loadMonths();

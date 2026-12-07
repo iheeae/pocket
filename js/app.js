@@ -8,7 +8,7 @@ import * as O from './offline.js';
 import * as Q from './qr.js';
 import { barsHTML, applyWidths, columnsSVG, attachTooltip, lineSVG, attachLineTooltip, barsSVG, legendHTML, calendarHTML } from './charts.js';
 
-const APP_VERSION = '1.11.0';
+const APP_VERSION = '1.11.1';
 const LOCK_AFTER_MS = 5 * 60 * 1000;
 
 // Защита от встраивания в чужие страницы.
@@ -449,7 +449,7 @@ function txRow(t, { date = false } = {}) {
     .join(' · ') + (t.tags?.length ? ` <span class="tags">${t.tags.map((g) => '#' + esc(g)).join(' ')}</span>` : '');
   const selm = S.selMode && S.view === 'ops';
   const q = t.q && !t.a ? '<span class="badge warn" title="Есть вопрос">?</span>' : '';
-  const src = t.src && t.src !== 'app' ? `<span class="src">${esc({ claude: 'внесено помощником', dot: 'от дота', statement: 'из выписки' }[t.src] || t.src)}</span>` : '';
+  const src = t.src && t.src !== 'app' ? `<span class="src">${esc({ claude: 'внесено ассистентом', assistant: 'внесено ассистентом', dot: 'голосовой ввод', agent: 'голосовой ввод', statement: 'из выписки', auto: 'расчёт', plan: 'по плану' }[t.src] || t.src)}</span>` : '';
   const ci = (t.type === 'expense' || t.type === 'income') && ico(x.cat.get(t.category));
   return `<button class="tx ${selm && S.sel.has(t.id) ? 'sel' : ''}" data-act="${selm ? 'sel' : 'edit'}" data-id="${esc(t.id)}">
     <span class="tick" aria-hidden="true">${selm && S.sel.has(t.id) ? I('check') : ''}</span>
@@ -2511,7 +2511,7 @@ function filterSheet() {
       <label>Счёт<select name="account">${opt(S.config.accounts.map((a) => [a.id, a.name]), f.account, 'Любой')}</select></label>
     </div>
     <div class="row2">
-      <label>Кто внёс<select name="src">${opt([['app', 'приложение'], ['dot', 'дот'], ['claude', 'помощник'], ['statement', 'выписка']], f.src, 'Все')}</select></label>
+      <label>Кто внёс<select name="src">${opt([['app', 'приложение'], ['agent', 'голосовой ввод'], ['assistant', 'ассистент'], ['statement', 'выписка'], ['auto', 'расчёт']], f.src, 'Все')}</select></label>
       <label>Тег<select name="tag">${opt(tags.map((t) => [t, '#' + t]), f.tag, 'Любой')}</select></label>
     </div>
     <div class="row2">
