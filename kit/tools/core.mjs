@@ -870,7 +870,7 @@ export function detectRecurring(config, txs) {
     const dAvg = days.reduce((s, v) => s + v, 0) / days.length;
     if (days.some((d) => Math.abs(d - dAvg) > 4)) continue;
     const cat = config.categories.find((c) => c.id === xs[0].category);
-    out.push({ name: xs[0].note || cat?.name || '?', match: xs[0].note || '', category: xs[0].category, amount: round2(avg), day: Math.round(dAvg), months: byM.size });
+    out.push({ name: xs[0].note || cat?.name || '?', match: xs[0].note || '', category: xs[0].category, amount: round2(avg), day: Math.round(dAvg), months: byM.size, count: list.length });
   }
   return out.sort((a, b) => b.amount - a.amount);
 }
@@ -1311,7 +1311,7 @@ export function anomalies(config, txs, at = today()) {
     if (t.amount > med * 3) out.push({ id: `big|${t.id}`, kind: 'big', tx: t.id, title: `Крупная трата: ${ix.cat.get(t.category)?.name || ''}`, text: `${fmtMoney(t.amount)} ${fmtDate(t.date)}${t.note ? ` · ${t.note}` : ''}, обычно около ${fmtMoney(med)}`, value: t.amount - med });
   }
   // 3. похоже на новый регулярный платёж
-  for (const r of detectRecurring(config, txs)) if (r.months >= 2) out.push({ id: `rec|${r.category}|${normPlace(r.match)}`, kind: 'rec', title: `Похоже на регулярный платёж: ${r.name}`, text: `${fmtMoney(r.amount)} около ${r.day}-го, ${r.months} мес. подряд`, value: r.amount });
+  for (const r of detectRecurring(config, txs)) if (r.months >= 2 && r.count <= r.months * 1.5) out.push({ id: `rec|${r.category}|${normPlace(r.match)}`, kind: 'rec', title: `Похоже на регулярный платёж: ${r.name}`, text: `${fmtMoney(r.amount)} около ${r.day}-го, ${r.months} мес. подряд`, value: r.amount });
   // 4. регулярный платёж изменился в цене
   for (const r of config.recurring || []) {
     if (r.archived || !r.match) continue;

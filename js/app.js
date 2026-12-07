@@ -4,9 +4,11 @@ import * as V from './vault.js';
 import { $, $$, esc, toast, download, parseAmount, openSheet, closeSheet } from './ui.js';
 import { makeXlsx } from './xlsx.js';
 import './dropdown.js';
+import * as O from './offline.js';
+import * as Q from './qr.js';
 import { barsHTML, applyWidths, columnsSVG, attachTooltip, lineSVG, attachLineTooltip, barsSVG, legendHTML, calendarHTML } from './charts.js';
 
-const APP_VERSION = '1.10.0';
+const APP_VERSION = '1.11.0';
 const LOCK_AFTER_MS = 5 * 60 * 1000;
 
 // Защита от встраивания в чужие страницы.
@@ -121,7 +123,18 @@ document.addEventListener('input', (e) => {
   const c = $('#calc');
   if (c) c.textContent = /\d[+-]/.test(v) && Number.isFinite(n) ? `= ${fmt(n)}` : '';
 });
+document.addEventListener('change', async (e) => {
+  if (e.target.name !== 'qrfile' || !e.target.files?.[0]) return;
+  try {
+    const code = await Q.fromImage(e.target.files[0]);
+    if (code) applyQr(code);
+    else qrSheet('На фото не нашёлся QR — снимите ближе и ровнее');
+  } catch (err) {
+    qrSheet(`Не получилось прочитать фото: ${err.message}`);
+  }
+});
 document.addEventListener('visibilitychange', () => {
+  if (document.hidden) Q.stop();
   if (document.hidden) S.hiddenAt = Date.now();
   else if (S.repo && S.hiddenAt && Date.now() - S.hiddenAt > LOCK_AFTER_MS) lock('Заблокировано после простоя');
 });
@@ -177,14 +190,25 @@ function showLock(msg = '') {
 
 function lock(msg) {
   S.repo = null;
+  S.ckey = null;
+  S.offline = false;
+  $('#offbar')?.remove();
   S.months = {};
   S.config = null;
   closeSheet();
   showLock(msg);
 }
 
+const repoId = () => `${S.repo.owner}/${S.repo.repo}`;
+
 async function start(repo) {
   S.repo = repo;
+  S.offline = false;
+  try {
+    S.ckey = await O.keyFrom(repo._token, `${repo.owner}/${repo.repo}`);
+  } catch {
+    S.ckey = null;
+  }
   shell(true);
   $('#main').innerHTML = '<div class="skel" aria-label="Загрузка"><i></i><i></i><i></i><i></i></div>';
   try {
@@ -202,6 +226,7 @@ async function start(repo) {
     await loadAll();
     go(S.view);
   } catch (e) {
+    if (O.isNet(e) && (await startOffline())) return;
     if (e.empty) {
       const hasData = (await S.repo.list('data').catch(() => [])).length || (await S.repo.list('data/tx').catch(() => [])).length;
       if (hasData) return fail(new Error('В репозитории есть данные, но нет data/config.json — что-то не так, первый запуск не предлагаю'));
@@ -210,6 +235,93 @@ async function start(repo) {
     fail(e);
   }
 }
+
+// ---------- офлайн ----------
+async function startOffline() {
+  if (!S.ckey) return false;
+  const c = await O.loadCache(repoId(), S.ckey);
+  if (!c?.config) return false;
+  S.config = c.config;
+  S.months = c.months || {};
+  S.plans = c.plans || {};
+  const q = await O.loadQueue(repoId(), S.ckey);
+  applyQueueLocal(q);
+  S.offline = true;
+  S.cacheTs = c.ts;
+  offlineBar();
+  go(S.view);
+  return true;
+}
+
+function applyQueueLocal(q) {
+  const byM = {};
+  for (const o of q) (byM[o.month] ||= []).push(o);
+  for (const [ym, ops] of Object.entries(byM)) S.months[ym] = { sha: S.months[ym]?.sha, tx: C.sortTx(O.applyOps(S.months[ym]?.tx, ops)) };
+}
+
+let cacheTimer;
+function saveCacheSoon() {
+  if (!S.ckey || !S.config) return;
+  clearTimeout(cacheTimer);
+  cacheTimer = setTimeout(() => O.saveCache(repoId(), S.ckey, { config: S.config, months: S.months, plans: S.plans }), 400);
+}
+
+async function queueOps(ops) {
+  const q = await O.loadQueue(repoId(), S.ckey);
+  q.push(...ops);
+  await O.saveQueue(repoId(), S.ckey, q);
+  applyQueueLocal(ops);
+  saveCacheSoon();
+  S.offline = true;
+  offlineBar(q.length);
+}
+
+async function flushQueue() {
+  if (!S.ckey) return 0;
+  const q = await O.loadQueue(repoId(), S.ckey);
+  if (!q.length) return 0;
+  const byM = {};
+  for (const o of q) (byM[o.month] ||= []).push(o);
+  for (const [ym, ops] of Object.entries(byM)) {
+    const r = await S.repo.mutateJSON(`data/tx/${ym}.json`, (d) => ({ ...d, tx: C.sortTx(O.applyOps(d.tx, ops)) }), `app: записано без сети (${ops.length})`, { month: ym, tx: [] });
+    S.months[ym] = { sha: r.sha, tx: r.data.tx };
+  }
+  await O.saveQueue(repoId(), S.ckey, []);
+  return q.length;
+}
+
+async function offlineBar(n) {
+  if (n === undefined && S.ckey && S.repo) n = (await O.loadQueue(repoId(), S.ckey)).length;
+  let bar = $('#offbar');
+  if (!S.offline && !n) return bar?.remove();
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.id = 'offbar';
+    bar.className = 'offbar';
+    document.body.appendChild(bar);
+  }
+  bar.innerHTML = `${S.offline ? 'Нет сети' : 'Сеть есть'}${n ? ` · не отправлено: <b>${n}</b>` : ''}${S.offline && S.cacheTs ? ` · данные на ${new Date(S.cacheTs).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : ''}${!S.offline && n ? ' <button class="btn link small" data-act="flush">Отправить</button>' : ''}`;
+}
+
+async function goOnline() {
+  if (!S.repo || S.busy) return;
+  try {
+    const n = await flushQueue();
+    await loadAll();
+    S.offline = false;
+    offlineBar(0);
+    rerender();
+    if (n) toast(`Отправлено записей, сделанных без сети: ${n}`);
+  } catch (e) {
+    if (!O.isNet(e)) fail(e);
+  }
+}
+addEventListener('online', () => setTimeout(goOnline, 800));
+addEventListener('offline', () => {
+  if (!S.repo) return;
+  S.offline = true;
+  offlineBar();
+});
 
 async function autoInterest() {
   const list = C.pendingInterest(S.config, allTx()).filter((p) => p.auto);
@@ -221,6 +333,7 @@ async function autoInterest() {
 }
 
 async function loadAll() {
+  await flushQueue();
   const cfg = await S.repo.getJSON('data/config.json');
   if (!cfg) throw Object.assign(new Error('empty'), { empty: true });
   S.config = cfg.data;
@@ -231,6 +344,7 @@ async function loadAll() {
     if (p) S.months[files[i].name.slice(0, 7)] = { sha: p.sha, tx: p.data.tx || [] };
   });
   await loadPlans();
+  saveCacheSoon();
   await loadRates();
   try {
     await autoInterest();
@@ -241,6 +355,7 @@ async function loadAll() {
 
 function fail(e) {
   console.error(e);
+  if (O.isNet(e)) return toast('Нет сети. Без сети сохраняются только операции — настройки и планы подождут.', 'err');
   if (e instanceof ApiError && e.status === 401) return lock('Токен не принят GitHub — возможно, истёк. Сбросьте подключение и введите новый.');
   toast(e.message || String(e), 'err');
 }
@@ -704,7 +819,7 @@ function drawSheet() {
     <div class="sheet-h"><b>${orig ? 'Операция' : 'Новая операция'}</b><button type="button" class="btn link" data-act="sheet-close">Закрыть</button></div>
     ${isAdjust ? '' : `<div class="seg">${types.map(([k, n]) => `<button type="button" class="${t.type === k ? 'on' : ''}" data-act="ttype" data-k="${k}">${n}</button>`).join('')}</div>`}
     ${!orig && (t.type === 'expense' || t.type === 'income') && tplList(t.type).length ? `<div class="tplrow">${tplList(t.type).map((tp) => `<button type="button" class="tpl" data-act="tpl-use" data-id="${esc(tp.id)}">${esc(tp.name)}${tp.amount ? `<b>${fmt(tp.amount)}</b>` : ''}</button>`).join('')}</div>` : ''}
-    <input class="amount" name="amount" inputmode="decimal" placeholder="0 ₽" value="${esc(amountVal)}" required ${orig ? '' : 'autofocus'}>
+    <div class="amount-row"><input class="amount" name="amount" inputmode="decimal" placeholder="0 ₽" value="${esc(amountVal)}" required ${orig ? '' : 'autofocus'}>${!orig && (t.type === 'expense' || t.type === 'income') ? `<button type="button" class="icon-btn qr-btn" data-act="qr" aria-label="QR с чека" title="QR с чека">${I('qr')}</button>` : ''}</div>
     <div class="amount-calc muted small center" id="calc"></div>
     ${fields}
     ${t.split ? splitHTML(t) : ''}
@@ -863,9 +978,29 @@ function checkTx(t) {
 }
 
 async function saveTx(t, old) {
+  if (S.offline) return queueTx(t, old);
+  try {
+    await saveTxNet(t, old);
+  } catch (e) {
+    if (!O.isNet(e)) throw e;
+    await queueTx(t, old);
+  }
+  saveCacheSoon();
+}
+
+async function queueTx(t, old) {
+  const ym = C.monthOf(t.date);
+  const ops = [];
+  if (old && C.monthOf(old.date) !== ym) ops.push({ op: 'del', id: old.id, month: C.monthOf(old.date) });
+  ops.push({ op: 'put', tx: t, month: ym });
+  await queueOps(ops);
+  S.queued = true;
+}
+
+async function saveTxNet(t, old) {
   const ym = C.monthOf(t.date);
   const label = `${t.type} ${t.amount ?? t.delta} ${txTitle(t)}`;
-  if (old && C.monthOf(old.date) !== ym) await removeTx(old, true);
+  if (old && C.monthOf(old.date) !== ym) await removeTxNet(old, true);
   const r = await S.repo.mutateJSON(
     `data/tx/${ym}.json`,
     (d) => {
@@ -883,6 +1018,17 @@ async function saveTx(t, old) {
 }
 
 async function removeTx(t, moving = false) {
+  if (S.offline) return queueOps([{ op: 'del', id: t.id, month: C.monthOf(t.date) }]);
+  try {
+    await removeTxNet(t, moving);
+  } catch (e) {
+    if (!O.isNet(e)) throw e;
+    await queueOps([{ op: 'del', id: t.id, month: C.monthOf(t.date) }]);
+  }
+  saveCacheSoon();
+}
+
+async function removeTxNet(t, moving = false) {
   const ym = C.monthOf(t.date);
   const r = await S.repo.mutateJSON(
     `data/tx/${ym}.json`,
@@ -916,10 +1062,15 @@ function findTx(id) {
 function onClick(e) {
   const b = e.target.closest('[data-act]');
   if (!b) {
-    if (e.target.id === 'sheet') closeSheet();
+    if (e.target.id === 'sheet') {
+      Q.stop();
+      S.returnTx = null;
+      closeSheet();
+    }
     return;
   }
   const act = b.dataset.act;
+  if (act === 'sheet-close') Q.stop();
   if (act === 'cat-quick') {
     readSheetSafe();
     S.returnTx = { ...sheetState };
@@ -943,6 +1094,13 @@ function onClick(e) {
   if (act.startsWith('cfg-')) return cfgAction(act, b);
   if (act === 'loan' || act.startsWith('loan-')) return loanAction(act, b);
   if (act === 'debt-open') return debtSheet(b.dataset.id);
+  if (act === 'qr') {
+    readSheetSafe();
+    S.returnTx = { ...sheetState };
+    return qrSheet();
+  }
+  if (act === 'qr-text') return applyQr($('textarea[name=qrtext]')?.value || '');
+  if (act === 'flush') return goOnline();
   if (act === 'vault-add') {
     V.park();
     lock();
@@ -1149,6 +1307,10 @@ function onClick(e) {
       rerender();
       break;
     case 'refresh':
+      if (S.offline) {
+        goOnline();
+        break;
+      }
       busy(async () => {
         await loadAll();
         toast('Обновлено');
@@ -1378,9 +1540,10 @@ async function onSubmit(e) {
         await saveConfig((d) => ({ ...d, debts: [...(d.debts || []), { id, name }] }), `долги: ${name}`);
         clean.debt = id;
       }
+      S.queued = false;
       await saveTx(clean, orig);
       closeSheet();
-      toast(orig ? 'Сохранено' : 'Добавлено');
+      toast(S.offline ? 'Сохранено на устройстве — отправлю, когда появится сеть' : orig ? 'Сохранено' : 'Добавлено');
       rerender();
     });
     return;
@@ -2677,6 +2840,17 @@ function autoCat(note) {
 }
 
 async function addMany(list, msg) {
+  if (S.offline) return queueOps(list.map((t) => ({ op: 'put', tx: t, month: C.monthOf(t.date) })));
+  try {
+    await addManyNet(list, msg);
+  } catch (e) {
+    if (!O.isNet(e)) throw e;
+    await queueOps(list.map((t) => ({ op: 'put', tx: t, month: C.monthOf(t.date) })));
+  }
+  saveCacheSoon();
+}
+
+async function addManyNet(list, msg) {
   const byM = {};
   for (const t of list) (byM[C.monthOf(t.date)] ||= []).push(t);
   for (const [ym, items] of Object.entries(byM)) {
@@ -3166,6 +3340,56 @@ function anomalyCard(limit = 3) {
     ${shown.map((a) => `<div class="anom k-${a.kind}"><button class="anom-b" data-act="anom" data-kind="${a.kind}" data-tx="${esc(a.tx || '')}" data-cat="${esc(a.cat || '')}"><b>${esc(a.title)}</b><span class="muted small">${esc(a.text)}</span></button><button class="icon-btn sm" data-act="anom-x" data-id="${esc(a.id)}" aria-label="Скрыть">${I('x')}</button></div>`).join('')}
     ${limit && list.length > limit ? `<button class="btn link" data-act="anom-all">Ещё ${list.length - limit}</button>` : ''}
   </section>`;
+}
+
+// ================= QR с чека =================
+function qrSheet(err = '') {
+  const cam = Q.canScan() && navigator.mediaDevices?.getUserMedia;
+  openSheet(`<div class="cfgform qrform">
+    <div class="sheet-h"><b>QR с чека ${H('Из QR берутся сумма, дата и время покупки. Состав чека браузеру недоступен — категорию нужно выбрать самому. Возврат по чеку записывается доходом.')}</b><button type="button" class="btn link" data-act="sheet-close">Закрыть</button></div>
+    ${cam ? '<div class="qr-cam"><video playsinline muted></video><span class="qr-frame" aria-hidden="true"></span></div><p class="muted small center">Наведите камеру на QR-код</p>' : '<p class="muted small">Этот браузер не умеет читать QR с камеры. Можно вставить текст из QR, отсканированного другим приложением.</p>'}
+    <div class="toolbar center">${Q.canScan() ? '<label class="btn">Фото чека<input type="file" name="qrfile" accept="image/*" hidden></label>' : ''}</div>
+    <details ${cam ? '' : 'open'}><summary class="muted small">Вставить текст из QR</summary>
+      <label>Текст<textarea name="qrtext" rows="3" spellcheck="false" placeholder="t=20261207T1830&s=1234.50&fn=…&i=…&fp=…&n=1"></textarea></label>
+      <div class="sheet-actions"><button type="button" class="btn primary grow" data-act="qr-text">Применить</button></div>
+    </details>
+    ${err ? `<p class="err">${esc(err)}</p>` : ''}
+  </div>`);
+  if (cam) {
+    const v = $('.qr-cam video');
+    Q.startCamera(v, (code) => applyQr(code)).catch((e) => {
+      $('.qr-cam')?.remove();
+      const p = document.createElement('p');
+      p.className = 'err';
+      p.textContent = e.name === 'NotAllowedError' ? 'Нет доступа к камере — разрешите его в настройках браузера или выберите фото.' : `Камера недоступна: ${e.message}`;
+      $('.qrform')?.appendChild(p);
+    });
+  }
+}
+
+function applyQr(text) {
+  const r = Q.parseReceipt(text);
+  if (!r) return qrSheet('Это не QR кассового чека (нужны поля t= и s=)');
+  Q.stop();
+  sheetState = S.returnTx || sheetState;
+  S.returnTx = null;
+  const t = sheetState.cur;
+  if (r.refund) {
+    t.type = 'income';
+    const rc = S.config.categories.find((c) => c.kind === 'in' && !c.archived && (c.id === 'refund' || /возврат/i.test(c.name)));
+    t.category = rc?.id;
+  } else if (t.type !== 'expense') {
+    t.type = 'expense';
+    delete t.category;
+  }
+  t.amount = r.amount;
+  t._raw = String(r.amount).replace('.', ',');
+  t.date = r.date;
+  t.note = t.note || `чек ${r.time}`;
+  t.ext = r.ext;
+  drawSheet();
+  const dup = r.ext && allTx().find((x) => x.ext === r.ext);
+  toast(dup ? `Этот чек уже записан ${C.fmtDate(dup.date)} — проверьте, не дубль ли` : `Чек: ${fmt(r.amount)}, ${C.fmtDate(r.date)} ${r.time}${r.refund ? ' · возврат' : ''}`, dup ? 'err' : '');
 }
 
 // ================= Журнал изменений =================

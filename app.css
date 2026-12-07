@@ -635,3 +635,16 @@ select.dd-native { position: absolute; inset: 0; width: 100%; height: 100%; opac
 .repf .dd { min-height: 0; padding: 7px 12px; font-size: 14px; border-radius: 999px; }
 .split-row .dd { min-height: 0; padding: 9px 10px; }
 .tiers .dd { min-height: 0; padding: 8px 10px; }
+
+/* ================= Офлайн ================= */
+.offbar { position: fixed; z-index: 40; left: 50%; transform: translateX(-50%); top: calc(var(--safe-t, 0px) + 74px); padding: 6px 14px; border-radius: 99px; background: color-mix(in srgb, var(--surface) 92%, transparent); border: 1px solid var(--line); box-shadow: 0 6px 18px rgb(0 0 0 / .25); font-size: 13px; color: var(--text-2); white-space: nowrap; backdrop-filter: blur(10px); }
+.offbar b { color: var(--text); }
+.offbar .btn.link { padding: 0 0 0 6px; }
+
+/* ================= QR ================= */
+.amount-row { position: relative; }
+.amount-row .qr-btn { position: absolute; right: 0; top: 50%; transform: translateY(-50%); margin-top: -5px; color: var(--text-2); }
+.amount-row .qr-btn .i { width: 22px; height: 22px; }
+.qr-cam { position: relative; border-radius: 16px; overflow: hidden; background: #000; aspect-ratio: 1; max-height: 52vh; margin: 4px auto 8px; }
+.qr-cam video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.qr-frame { position: absolute; inset: 18%; border-radius: 18px; box-shadow: 0 0 0 999px rgb(0 0 0 / .35); border: 2px solid rgb(255 255 255 / .85); }
