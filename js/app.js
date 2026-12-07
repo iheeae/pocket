@@ -5,7 +5,7 @@ import { $, $$, esc, toast, download, parseAmount, openSheet, closeSheet } from 
 import { makeXlsx } from './xlsx.js';
 import { barsHTML, applyWidths, columnsSVG, attachTooltip, lineSVG, attachLineTooltip, barsSVG, legendHTML, calendarHTML } from './charts.js';
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 const LOCK_AFTER_MS = 5 * 60 * 1000;
 
 // Защита от встраивания в чужие страницы.
@@ -22,12 +22,25 @@ const S = {
   filter: {},
   range: 'period',
   custom: {},
-  lastAcc: localStorage.getItem('pocket.lastAcc') || 'card',
+  lastAcc: localStorage.getItem('pocket.lastAcc') || '',
   busy: false,
   hiddenAt: 0,
 };
 
 const fmt = (v) => C.fmtMoney(v);
+// счёт по умолчанию и счёт для обязательных платежей — из настроек, без зашитых id
+const actAcc = () => S.config.accounts.filter((a) => !a.archived);
+const defAcc = () => (actAcc().some((a) => a.id === S.config.defaults?.account) ? S.config.defaults.account : (actAcc().find((a) => a.kind === 'card') || actAcc()[0])?.id);
+const payAcc = () => {
+  const d = S.config.defaults?.payments;
+  if (actAcc().some((a) => a.id === d)) return d;
+  const fixed = S.config.envelopes.find((e) => e.type === 'fixed' && !e.archived);
+  return fixed ? fixed.account : defAcc();
+};
+const lastAcc = () => (actAcc().some((a) => a.id === S.lastAcc) ? S.lastAcc : defAcc());
+// иконка: первый графемный кластер
+const ico = (x) => (x?.icon ? [...new Intl.Segmenter('ru', { granularity: 'grapheme' }).segment(x.icon)][0]?.segment || '' : '');
+const withIco = (x) => (ico(x) ? `${ico(x)} ${x.name}` : x.name);
 const allTx = () => Object.values(S.months).flatMap((m) => m.tx);
 const ix = () => C.index(S.config);
 
@@ -70,10 +83,10 @@ function showSetup(err = '') {
   <form class="card auth" data-form="setup" autocomplete="off">
     <p class="muted">Данные лежат в вашем приватном репозитории GitHub. Нужен fine-grained токен только на этот репозиторий с правом <b>Contents: Read and write</b>.</p>
     <div class="row2">
-      <label>Владелец<input name="owner" value="iheeae" required></label>
-      <label>Репозиторий<input name="repo" value="finance" required></label>
+      <label>Владелец<input name="owner" value="${esc(localStorage.getItem('pocket.owner') || '')}" placeholder="логин GitHub" required autocapitalize="off"></label>
+      <label>Репозиторий<input name="repo" value="${esc(localStorage.getItem('pocket.repo') || '')}" placeholder="finance" required autocapitalize="off"></label>
     </div>
-    <label>Ветка<input name="branch" value="master" required></label>
+    <label>Ветка<input name="branch" value="${esc(localStorage.getItem('pocket.branch') || 'main')}" required autocapitalize="off"></label>
     <label>Токен<input name="token" type="password" required placeholder="github_pat_…" autocomplete="off"></label>
     <label>PIN или пароль<input name="pin" type="password" required minlength="6" inputmode="numeric" autocomplete="new-password"></label>
     <label>Ещё раз<input name="pin2" type="password" required minlength="6" inputmode="numeric" autocomplete="new-password"></label>
@@ -108,18 +121,19 @@ function lock(msg) {
 async function start(repo) {
   S.repo = repo;
   shell(true);
-  $('#main').innerHTML = '<div class="loading">Загружаю…</div>';
+  $('#main').innerHTML = '<div class="skel" aria-label="Загрузка"><i></i><i></i><i></i><i></i></div>';
   try {
     await loadAll();
     go(S.view);
   } catch (e) {
+    if (e.empty) return showInit();
     fail(e);
   }
 }
 
 async function loadAll() {
   const cfg = await S.repo.getJSON('data/config.json');
-  if (!cfg) throw new Error('В репозитории нет data/config.json');
+  if (!cfg) throw Object.assign(new Error('empty'), { empty: true });
   S.config = cfg.data;
   const files = (await S.repo.list('data/tx')).filter((f) => /^\d{4}-\d{2}\.json$/.test(f.name));
   const parts = await Promise.all(files.map((f) => S.repo.getJSON(f.path)));
@@ -150,8 +164,15 @@ function go(view) {
   $('#title').textContent = TITLES[view];
   $$('#nav [data-view]').forEach((b) => b.classList.toggle('on', b.dataset.view === view));
   const r = { home: renderHome, ops: renderOps, env: renderEnv, rep: renderReports, q: renderQuestions, set: renderSettings, 'cfg-cat': renderCfgCat, 'cfg-env': renderCfgEnv, 'cfg-acc': renderCfgAcc, 'cfg-open': renderCfgOpen, 'cfg-gen': renderCfgGen, loans: renderLoans, loan: renderLoan, cat: renderCat, plans: renderPlans, plan: renderPlan, 'cfg-rec': renderCfgRec, 'lst-rules': () => renderLst('rules'), 'lst-tpl': () => renderLst('templates') }[view];
-  $('#main').innerHTML = r();
-  applyWidths($('#main'));
+  const main = $('#main');
+  main.classList.remove('enter');
+  main.innerHTML = r();
+  if (!S._noAnim) {
+    void main.offsetWidth;
+    main.classList.add('enter');
+  }
+  applyWidths(main);
+  countUp(main);
   if (view === 'rep') mountReports();
   if (view === 'cat') mountCat();
   if (view === 'loan') mountLoan();
@@ -160,8 +181,28 @@ function go(view) {
 
 function rerender() {
   const y = window.scrollY;
+  S._noAnim = true;
   go(S.view);
+  S._noAnim = false;
   window.scrollTo(0, y);
+}
+
+// «Набегающие» суммы: <span data-count="1234.5">
+function countUp(root) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches || S._noAnim) return;
+  root.querySelectorAll('[data-count]').forEach((el) => {
+    const to = +el.dataset.count;
+    if (!Number.isFinite(to) || Math.abs(to) < 10) return;
+    const t0 = performance.now(), dur = 650;
+    const step = (now) => {
+      const k = Math.min(1, (now - t0) / dur);
+      const e = 1 - (1 - k) ** 3;
+      el.textContent = fmt(to * e);
+      if (k < 1) requestAnimationFrame(step);
+      else el.textContent = fmt(to);
+    };
+    requestAnimationFrame(step);
+  });
 }
 
 // ---------- общие куски ----------
@@ -192,28 +233,30 @@ function txRow(t, { date = false } = {}) {
   const selm = S.selMode && S.view === 'ops';
   const q = t.q && !t.a ? '<span class="badge warn" title="Есть вопрос">?</span>' : '';
   const src = t.src && t.src !== 'app' ? `<span class="src">${esc({ claude: 'внесено помощником', dot: 'от дота', statement: 'из выписки' }[t.src] || t.src)}</span>` : '';
+  const ci = (t.type === 'expense' || t.type === 'income') && ico(x.cat.get(t.category));
   return `<button class="tx ${selm && S.sel.has(t.id) ? 'sel' : ''}" data-act="${selm ? 'sel' : 'edit'}" data-id="${esc(t.id)}">
     <span class="tick" aria-hidden="true">${selm && S.sel.has(t.id) ? '✓' : ''}</span>
-    <span class="tx-ico k-${t.type}" aria-hidden="true">${KIND_ICON[t.type]}</span>
+    <span class="tx-ico k-${t.type} ${ci ? 'emo' : ''}" aria-hidden="true">${ci || KIND_ICON[t.type]}</span>
     <span class="tx-main"><span class="tx-title">${esc(txTitle(t))} ${q}</span><span class="tx-sub">${sub}${src}</span></span>
     ${txAmount(t)}
   </button>`;
 }
 
-function envRows(envs, R, st) {
+function envRows(envs, R, st, editable = false) {
   return envs
     .map((e) => {
       const v = R.budget[e.id] || 0;
       const g = C.goalStatus(e, v);
       const extra = st ? statusLine(e, st.env[e.id]) : '';
       const eta = st && (e.type === 'goal' || e.type === 'reserve') && e.target ? goalLine(e) : '';
-      return `<button class="env" data-act="env" data-id="${esc(e.id)}">
-        <span class="env-name">${esc(e.name)}</span>
+      const row = `<button class="env" data-act="env" data-id="${esc(e.id)}">
+        <span class="env-name">${esc(withIco(e))}</span>
         <span class="env-val ${v < 0 ? 'neg' : ''}">${fmt(v)}</span>
         ${g ? `<span class="prog"><span class="prog-fill" data-w="${(g.pct * 100).toFixed(1)}"></span></span>
                <span class="env-sub">цель ${fmt(g.target)}${g.left ? ` · осталось ${fmt(g.left)}` : ' · собрано'}${g.perPeriod ? ` · по ${fmt(g.perPeriod)} за период` : ''}</span>` : ''}
         ${extra}${eta}
       </button>`;
+      return editable && e.type !== 'unalloc' ? `<div class="env-wrap">${row}<button class="icon-btn sm" data-act="cfg-edit" data-kind="env" data-id="${esc(e.id)}" aria-label="Изменить конверт">✎</button></div>` : row;
     })
     .join('');
 }
@@ -234,7 +277,7 @@ function renderHome() {
   return `
   <section class="hero">
     <div class="label">Всего денег</div>
-    <div class="big">${fmt(R.total)}</div>
+    <div class="big"><span data-count="${R.total}">${fmt(R.total)}</span></div>
     <div class="sub">Период с ${C.fmtDate(ps)}: потрачено <b>${fmt(t.expense)}</b>${t.income ? ` · пришло <b>${fmt(t.income)}</b>` : ''}</div>
   </section>
 
@@ -330,10 +373,11 @@ function renderEnv() {
       const single = envs.length === 1 && envs[0].id === C.defaultEnvelope(S.config, a.id);
       const g = single ? C.goalStatus(envs[0], R.budget[envs[0].id] || 0) : null;
       return `<section class="card">
-        <div class="acc-h"><h3>${esc(a.name)}</h3><span class="acc-v">${fmt(R.money[a.id] || 0)}</span></div>
+        <div class="acc-h"><h3>${esc(withIco(a))}</h3><span class="acc-v">${fmt(R.money[a.id] || 0)}</span>
+          <span class="acc-tools"><button class="icon-btn sm" data-act="cfg-edit" data-kind="acc" data-id="${esc(a.id)}" aria-label="Изменить счёт" title="Изменить счёт">✎</button>${single ? `<button class="icon-btn sm" data-act="cfg-edit" data-kind="env" data-id="${esc(envs[0].id)}" aria-label="Цель и лимит" title="Цель и лимит">🎯</button>` : `<button class="icon-btn sm" data-act="cfg-new" data-kind="env" data-sub="${esc(a.id)}" aria-label="Добавить конверт" title="Добавить конверт">＋</button>`}</span></div>
         ${single ? (g ? `<button class="env solo" data-act="env" data-id="${esc(envs[0].id)}"><span class="prog"><span class="prog-fill" data-w="${(g.pct * 100).toFixed(1)}"></span></span>
             <span class="env-sub">цель ${fmt(g.target)}${g.left ? ` · осталось ${fmt(g.left)}` : ' · собрано'}${g.perPeriod ? ` · по ${fmt(g.perPeriod)} за период` : ''}</span>${goalLine(envs[0])}</button>` : '')
-          : envRows(envs, R, st)}
+          : envRows(envs, R, st, true)}
       </section>`;
     })
     .join('');
@@ -420,7 +464,7 @@ function renderSettings() {
 let sheetState = null;
 
 function txSheet(t = null, preset = {}) {
-  const base = t ? structuredClone(t) : { type: preset.type || 'expense', date: C.today(), account: S.lastAcc, ...preset };
+  const base = t ? structuredClone(t) : { type: preset.type || 'expense', date: C.today(), account: lastAcc(), ...preset };
   sheetState = { orig: t, cur: base };
   drawSheet();
 }
@@ -451,14 +495,14 @@ function drawSheet() {
   let fields = '';
   if (t.type === 'expense' || t.type === 'income') {
     fields = `
-    ${t.split ? '' : `<div class="catgrid">${cats.map((c) => `<label class="chip"><input type="radio" name="category" value="${c.id}" ${t.category === c.id ? 'checked' : ''} ${isLoanCat(c.id) ? 'data-redraw-cat' : ''}><span>${esc(c.name)}</span></label>`).join('')}</div>`}
+    ${t.split ? '' : `<div class="catgrid">${cats.map((c) => `<label class="chip"><input type="radio" name="category" value="${c.id}" ${t.category === c.id ? 'checked' : ''} ${isLoanCat(c.id) ? 'data-redraw-cat' : ''}><span>${esc(withIco(c))}</span></label>`).join('')}<button type="button" class="chip addchip" data-act="cat-quick" data-kind="${kind}">+ Категория</button></div>`}
     ${t.type === 'expense' && isLoanCat(t.category) && activeLoans().length ? `<div class="row2">
       <label>Кредит<select name="loan">${activeLoans().map((l) => `<option value="${l.id}" ${t.loan === l.id ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label>
       <label>Платёж<select name="prepay"><option value="">по графику</option><option value="term" ${t.prepay === 'term' ? 'selected' : ''}>досрочно: срок</option><option value="payment" ${t.prepay === 'payment' ? 'selected' : ''}>досрочно: платёж</option></select></label>
     </div>` : ''}
     <label>Счёт<select name="account">${accOptions(t.account)}</select></label>`;
   } else if (t.type === 'transfer') {
-    const from = t.account || 'card';
+    const from = t.account || defAcc();
     const to = t.to && t.to !== from ? t.to : S.config.accounts.find((a) => a.id !== from && !a.archived).id;
     fields = `
     <div class="row2">
@@ -630,6 +674,16 @@ function onClick(e) {
     return;
   }
   const act = b.dataset.act;
+  if (act === 'cat-quick') {
+    readSheetSafe();
+    S.returnTx = { ...sheetState };
+    return cfgSheet('cat', null, b.dataset.kind);
+  }
+  if (act === 'sheet-close' && S.returnTx) {
+    sheetState = S.returnTx;
+    S.returnTx = null;
+    return drawSheet();
+  }
   if (act.startsWith('cfg-')) return cfgAction(act, b);
   if (act === 'loan' || act.startsWith('loan-')) return loanAction(act, b);
   if (act === 'plan' || act.startsWith('plan-')) return planAction(act, b);
@@ -853,6 +907,9 @@ async function onSubmit(e) {
       if (!info) return showSetup('Репозиторий не найден или токен не даёт к нему доступа');
       if (!info.private) return showSetup('Репозиторий публичный! Данные должны лежать только в приватном.');
       await V.seal(fd.get('token').trim(), fd.get('pin'), meta);
+      localStorage.setItem('pocket.owner', meta.owner);
+      localStorage.setItem('pocket.repo', meta.repo);
+      localStorage.setItem('pocket.branch', meta.branch);
       start(repo);
     } catch (err) {
       showSetup(err.status === 401 ? 'GitHub не принял токен' : err.message);
@@ -860,6 +917,19 @@ async function onSubmit(e) {
     return;
   }
 
+  if (kind === 'init') {
+    f.querySelector('button[type=submit]').disabled = true;
+    try {
+      await initRepo(fd);
+      shell(true);
+      await loadAll();
+      go('set');
+      toast('Готово! Впиши стартовые остатки в «Входящие остатки»');
+    } catch (err) {
+      showInit(err.message);
+    }
+    return;
+  }
   if (kind === 'unlock') {
     const v = V.load();
     try {
@@ -975,7 +1045,7 @@ async function onSubmit(e) {
   if (kind === 'cfg-gen') {
     const v = num(fd.get('pim'));
     busy(async () => {
-      await saveConfig((d) => ({ ...d, period_income_min: v ?? 20000, period_days: num(fd.get('pdays')) || 15 }), 'общие');
+      await saveConfig((d) => ({ ...d, period_income_min: v ?? 20000, period_days: num(fd.get('pdays')) || 15, defaults: { ...(d.defaults || {}), account: fd.get('def_acc'), payments: fd.get('pay_acc') } }), 'общие');
       toast('Сохранено');
       rerender();
     });
@@ -1046,7 +1116,7 @@ const moveBtns = (kind, id) => `<span class="mv"><button class="icon-btn sm" dat
 
 function cfgRow(kind, item, sub) {
   return `<div class="cfg-row ${item.archived ? 'arch' : ''}">
-    <button class="cfg-main" data-act="cfg-edit" data-kind="${kind}" data-id="${esc(item.id)}"><span>${esc(item.name)}</span><span class="muted small">${sub}</span></button>
+    <button class="cfg-main" data-act="cfg-edit" data-kind="${kind}" data-id="${esc(item.id)}"><span>${esc(withIco(item))}</span><span class="muted small">${sub}</span></button>
     ${item.archived ? '' : moveBtns(kind, item.id)}
   </div>`;
 }
@@ -1100,6 +1170,10 @@ function renderCfgGen() {
     <label>Доход, с которого начинается новый период, ₽<input name="pim" inputmode="numeric" value="${S.config.period_income_min ?? 20000}"></label>
     <p class="muted small">Период на обзоре и в отчётах считается с последнего дохода не меньше этой суммы.</p>
     <label>Длина периода, дней<input name="pdays" inputmode="numeric" value="${S.config.period_days ?? 15}"></label>
+    <div class="row2">
+      <label>Счёт по умолчанию<select name="def_acc">${accOptions(defAcc())}</select></label>
+      <label>Счёт для платежей<select name="pay_acc">${accOptions(payAcc())}</select></label>
+    </div>
     <p class="muted small">Нужна для «хватит до»: если деньги в конверте кончатся раньше конца периода, подсвечу.</p>
     <button class="btn primary" type="submit">Сохранить</button>
   </form>`;
@@ -1113,7 +1187,8 @@ function cfgSheet(kind, id, sub, override) {
   if (kind === 'cat') {
     item = override || (isNew ? { kind: sub || 'out', envelope: S.config.envelopes.find((e) => !e.archived)?.id } : S.config.categories.find((c) => c.id === id));
     body = `
-      <label>Название<input name="name" value="${esc(item.name || '')}" required maxlength="40"></label>
+      <div class="row-ico"><label>Иконка<input name="icon" value="${esc(item.icon || '')}" maxlength="8" placeholder="🙂"></label>
+      <label>Название<input name="name" value="${esc(item.name || '')}" required maxlength="40"></label></div>
       <label>Тип<select name="kind" data-cfg-redraw><option value="out" ${item.kind === 'out' ? 'selected' : ''}>Расход</option><option value="in" ${item.kind === 'in' ? 'selected' : ''}>Доход</option></select></label>
       ${item.kind === 'out' ? `<label>Конверт<select name="envelope">${envOptions(item.envelope)}</select></label>
       ${!isNew && u.cat.get(id) ? `<label class="check"><input type="checkbox" name="keep_old"> Старые операции оставить в прежнем конверте</label><p class="muted small">Без галки прошлые траты этой категории тоже переедут в новый конверт, и остатки пересчитаются.</p>` : ''}` : ''}
@@ -1121,7 +1196,8 @@ function cfgSheet(kind, id, sub, override) {
   } else if (kind === 'env') {
     item = isNew ? { account: sub, type: 'period' } : S.config.envelopes.find((e) => e.id === id);
     body = `
-      <label>Название<input name="name" value="${esc(item.name || '')}" required maxlength="40"></label>
+      <div class="row-ico"><label>Иконка<input name="icon" value="${esc(item.icon || '')}" maxlength="8" placeholder="🙂"></label>
+      <label>Название<input name="name" value="${esc(item.name || '')}" required maxlength="40"></label></div>
       <div class="row2">
         <label>Счёт<select name="account">${accOptions(item.account)}</select></label>
         <label>Тип<select name="type">${Object.entries(TYPE_NAMES).map(([k, n]) => `<option value="${k}" ${item.type === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
@@ -1137,7 +1213,8 @@ function cfgSheet(kind, id, sub, override) {
     item = isNew ? { kind: 'savings', accrual: 'min' } : S.config.accounts.find((a) => a.id === id);
     const envs = S.config.envelopes.filter((e) => e.account === item.id && !e.archived);
     body = `
-      <label>Название<input name="name" value="${esc(item.name || '')}" required maxlength="40"></label>
+      <div class="row-ico"><label>Иконка<input name="icon" value="${esc(item.icon || '')}" maxlength="8" placeholder="🙂"></label>
+      <label>Название<input name="name" value="${esc(item.name || '')}" required maxlength="40"></label></div>
       <div class="row2">
         <label>Вид<select name="kind">${Object.entries(KIND_NAMES).map(([k, n]) => `<option value="${k}" ${item.kind === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
         <label>Ставка, % годовых<input name="rate" inputmode="decimal" value="${item.rate ?? ''}" placeholder="нет"></label>
@@ -1173,7 +1250,7 @@ async function submitCfg(f) {
   if (!name) return toast('Введите название', 'err');
   const taken = new Set([...S.config.categories, ...S.config.envelopes, ...S.config.accounts].map((x) => x.id));
   const newId = id || slug(name, taken);
-  const patch = { name };
+  const patch = { name, icon: (fd.get('icon') || '').trim() || undefined };
   const opt = (k, v) => (patch[k] = v === '' || v === undefined || v === null ? undefined : v);
   let oldEnv = null, keepOld = false, mkEnv = false;
   if (kind === 'cat') {
@@ -1218,6 +1295,13 @@ async function submitCfg(f) {
       }
       return d;
     }, `${id ? 'изменение' : 'новое'}: ${name}`);
+    if (S.returnTx && kind === 'cat') {
+      sheetState = S.returnTx;
+      S.returnTx = null;
+      if (patch.kind === (sheetState.cur.type === 'income' ? 'in' : 'out')) sheetState.cur.category = newId;
+      toast('Категория добавлена');
+      return drawSheet();
+    }
     closeSheet();
     toast('Сохранено');
     rerender();
@@ -1314,7 +1398,7 @@ function renderLoans() {
     const pct = Math.max(0, Math.min(1, 1 - c.balance / start));
     return `<button class="card loan" data-act="loan" data-id="${esc(l.id)}">
       <div class="loan-h"><b>${esc(l.name)}</b><span class="muted small">${esc(l.bank || '')}</span></div>
-      <div class="loan-bal">${fmt(c.balance)}</div>
+      <div class="loan-bal"><span data-count="${c.balance}">${fmt(c.balance)}</span></div>
       <span class="prog"><span class="prog-fill" data-w="${(pct * 100).toFixed(1)}"></span></span>
       <div class="loan-grid">
         <span>Ставка<b>${l.rate}%</b></span>
@@ -1347,7 +1431,7 @@ function renderLoan() {
   <button class="btn link back" data-act="nav" data-view="loans">← Кредиты</button>
   <section class="hero">
     <div class="label">${esc(l.name)}${l.bank ? ` · ${esc(l.bank)}` : ''} · остаток долга</div>
-    <div class="big">${fmt(c.balance)}</div>
+    <div class="big"><span data-count="${c.balance}">${fmt(c.balance)}</span></div>
     <div class="sub">Ставка <b>${l.rate}%</b> · платёж <b>${fmt(c.payment)}</b> ${l.pay_day ? `${l.pay_day}-го` : ''} · закроется в <b>${monthYearIn(c.payoff)}</b></div>
   </section>
   <div class="tiles">
@@ -1398,6 +1482,7 @@ function calcOpts(cs) {
 }
 
 function mountLoan() {
+  S._loanDrawn = false;
   const l = (S.config.loans || []).find((x) => x.id === S.loanId);
   if (!l) return;
   const tx = allTx();
@@ -1423,7 +1508,9 @@ function mountLoan() {
     $('#loan-legend').innerHTML = alt ? legendHTML([['s1', 'по текущему графику'], ['s2', 'с досрочкой', true]]) : '';
     const box = $('#loan-line');
     const tip = box.querySelector('.tip');
-    box.innerHTML = lineSVG(series, box.clientWidth || 320, 180, { marker: C.today() });
+    const svg = lineSVG(series, box.clientWidth || 320, 180, { marker: C.today() });
+    box.innerHTML = S._loanDrawn ? quiet(svg) : svg;
+    S._loanDrawn = true;
     if (tip) box.appendChild(tip);
     S._lineSeries = series;
     if (!tip) attachLineTooltip(box, () => S._lineSeries, fmt, (d) => `${C.fmtDate(d)} ${d.slice(0, 4)}`);
@@ -1523,7 +1610,7 @@ function loanAction(act, b) {
       type: 'expense',
       category: loanCatId(),
       loan: id,
-      account: S.config.accounts.find((a) => a.id === 'bills') ? 'bills' : S.lastAcc,
+      account: payAcc(),
       amount: act === 'loan-pay' ? c.next?.amount || l.payment : undefined,
       prepay: act === 'loan-prepay' ? l.prepay_mode || 'term' : undefined,
       date: act === 'loan-pay' && c.next && c.next.date <= C.today() ? c.next.date : C.today(),
@@ -1640,11 +1727,15 @@ function renderReports() {
 }
 
 // Рисует график в контейнере и перерисовывает при изменении ширины.
+const quiet = (svg) => svg.replace('class="cols"', 'class="cols static"').replace('class="lines"', 'class="lines static"');
+
 function mountChart(box, render, draws) {
   if (!box) return;
+  let first = true;
   const draw = () => {
     const tip = box.querySelector('.tip');
-    box.innerHTML = render(box.clientWidth || 320);
+    box.innerHTML = first ? render(box.clientWidth || 320) : quiet(render(box.clientWidth || 320));
+    first = false;
     if (tip) box.appendChild(tip);
   };
   draw();
@@ -1714,10 +1805,10 @@ function renderCat() {
   const tot = C.totals(all, from, to)[kind];
   const places = C.topPlaces(inR, from, to, 8);
   return `
-  <button class="btn link back" data-act="nav" data-view="rep">← Отчёты</button>
+  <div class="h3row"><button class="btn link back" data-act="nav" data-view="rep">← Отчёты</button><button class="btn link" data-act="cfg-edit" data-kind="cat" data-id="${esc(c.id)}">✎ Изменить</button></div>
   <section class="hero">
-    <div class="label">${esc(c.name)} · ${C.fmtDate(from)} — ${C.fmtDate(to)}</div>
-    <div class="big">${fmt(sum)} ${dlt(sum, prevOk(pf) ? prev : null, kind === 'income')}</div>
+    <div class="label">${esc(withIco(c))} · ${C.fmtDate(from)} — ${C.fmtDate(to)}</div>
+    <div class="big"><span data-count="${sum}">${fmt(sum)}</span> ${dlt(sum, prevOk(pf) ? prev : null, kind === 'income')}</div>
     <div class="sub">${tot ? `${Math.round((sum / tot) * 100)}% всех ${kind === 'income' ? 'доходов' : 'трат'} · ` : ''}${inR.length} опер. · средний чек ${fmt(inR.length ? sum / inR.length : 0)}${prevOk(pf) ? ` · было ${fmt(prev)}` : ''}</div>
   </section>
   <section class="card"><h3>По месяцам</h3><div class="colbox" id="cat-month"></div><p class="muted small" id="cat-avg"></p></section>
@@ -1902,9 +1993,9 @@ function planItemSheet() {
 }
 
 function planFields(kind) {
-  if (kind === 'transfer') return `<div class="row2"><label>Откуда<select name="account">${accOptions('card')}</select></label><label>Куда<select name="to">${accOptions('food')}</select></label></div>`;
-  if (kind === 'alloc') return `<div class="row2"><label>Из конверта<select name="envelope">${envOptions('@card')}</select></label><label>В конверт<select name="to_envelope">${envOptions()}</select></label></div>`;
-  return `<div class="row2"><label>Категория<select name="category">${S.config.categories.filter((c) => c.kind === 'out' && !c.archived).map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></label><label>Со счёта<select name="account">${accOptions('bills')}</select></label></div>`;
+  if (kind === 'transfer') return `<div class="row2"><label>Откуда<select name="account">${accOptions(defAcc())}</select></label><label>Куда<select name="to">${accOptions(actAcc().find((a) => a.id !== defAcc())?.id)}</select></label></div>`;
+  if (kind === 'alloc') return `<div class="row2"><label>Из конверта<select name="envelope">${envOptions(C.defaultEnvelope(S.config, defAcc()))}</select></label><label>В конверт<select name="to_envelope">${envOptions()}</select></label></div>`;
+  return `<div class="row2"><label>Категория<select name="category">${S.config.categories.filter((c) => c.kind === 'out' && !c.archived).map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></label><label>Со счёта<select name="account">${accOptions(payAcc())}</select></label></div>`;
 }
 
 function planItemToTx(i, date) {
@@ -1989,7 +2080,7 @@ function recSheet(r) {
     <label>Название<input name="name" value="${esc(it.name || '')}" required></label>
     <div class="row2"><label>Сумма<input name="amount" inputmode="decimal" value="${it.amount ?? ''}" required></label><label>Число месяца<input name="day" inputmode="numeric" value="${it.day ?? ''}" required></label></div>
     <div class="row2"><label>Категория<select name="category">${S.config.categories.filter((c) => c.kind === 'out' && (!c.archived || c.id === it.category)).map((c) => `<option value="${c.id}" ${c.id === it.category ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
-    <label>Со счёта<select name="account">${accOptions(it.account || 'bills')}</select></label></div>
+    <label>Со счёта<select name="account">${accOptions(it.account || payAcc())}</select></label></div>
     <label>Узнавать по комментарию (необязательно)<input name="match" value="${esc(it.match || '')}"></label>
     <div class="sheet-actions">${it.id ? `<button type="button" class="btn danger" data-act="rec-del" data-id="${esc(it.id)}">Удалить</button>` : ''}<button class="btn primary grow" type="submit">Сохранить</button></div>
   </form>`);
@@ -2013,7 +2104,7 @@ function recAction(act, b) {
   if (act === 'upc-pay') {
     if (b.dataset.kind === 'loan') return loanAction('loan-pay', b);
     const r = (S.config.recurring || []).find((x) => x.id === b.dataset.id);
-    return txSheet(null, { type: 'expense', category: r.category, account: r.account || 'bills', amount: r.amount, note: r.match || r.name, date: b.dataset.date <= C.today() ? b.dataset.date : C.today() });
+    return txSheet(null, { type: 'expense', category: r.category, account: r.account || payAcc(), amount: r.amount, note: r.match || r.name, date: b.dataset.date <= C.today() ? b.dataset.date : C.today() });
   }
 }
 
@@ -2193,7 +2284,7 @@ function inputAction(act, b) {
   if (act === 'tpl-use') {
     const tp = (S.config.templates || []).find((x) => x.id === b.dataset.id);
     if (!tp) return;
-    const t = { id: C.newId(), date: C.today(), type: tp.type || 'expense', amount: tp.amount, account: tp.account || S.lastAcc, category: tp.category, note: tp.note, tags: tp.tags, src: 'app', ts: new Date().toISOString() };
+    const t = { id: C.newId(), date: C.today(), type: tp.type || 'expense', amount: tp.amount, account: tp.account || lastAcc(), category: tp.category, note: tp.note, tags: tp.tags, src: 'app', ts: new Date().toISOString() };
     if (!(tp.amount > 0)) {
       Object.assign(sheetState.cur, { ...t, amount: undefined, id: undefined, src: undefined, ts: undefined });
       return drawSheet();
@@ -2312,7 +2403,7 @@ function lstSheet(list, id) {
          <label>Тип<select name="type"><option value="expense" ${it.type !== 'income' ? 'selected' : ''}>расход</option><option value="income" ${it.type === 'income' ? 'selected' : ''}>доход</option></select></label></div>
          <label>Комментарий<input name="note" value="${esc(it.note || '')}"></label>`}
     <label>Категория<select name="category">${cats.map((c) => `<option value="${c.id}" ${c.id === it.category ? 'selected' : ''}>${esc(c.name)} (${c.kind === 'in' ? 'доход' : 'расход'})</option>`).join('')}</select></label>
-    <label>Счёт${isR ? ' (необязательно)' : ''}<select name="account">${isR ? '<option value="">не менять</option>' : ''}${accOptions(it.account || (isR ? '' : 'card'))}</select></label>
+    <label>Счёт${isR ? ' (необязательно)' : ''}<select name="account">${isR ? '<option value="">не менять</option>' : ''}${accOptions(it.account || (isR ? '' : defAcc()))}</select></label>
     <div class="sheet-actions">${id ? `<button type="button" class="btn danger" data-act="lst-del" data-list="${list}" data-id="${esc(id)}">Удалить</button>` : ''}<button class="btn primary grow" type="submit">Сохранить</button></div>
   </form>`);
 }
@@ -2344,4 +2435,38 @@ function submitLst(f) {
     toast('Сохранено');
     rerender();
   });
+}
+
+// ================= Первый запуск: пустой приватный репозиторий =================
+
+const KIT = ['README.md', 'AGENTS.md', 'INPUT.md', 'tools/fin.mjs', 'tools/core.mjs'];
+
+function showInit(err = '') {
+  $('#title').textContent = 'Первый запуск';
+  $('#nav').hidden = true;
+  $('#fab').hidden = true;
+  $('#main').innerHTML = `
+  <form class="card auth init" data-form="init">
+    <p>В репозитории <b>${esc(S.repo.owner)}/${esc(S.repo.repo)}</b> ещё нет данных. Создам стартовую структуру — потом всё можно поменять в настройках.</p>
+    <label class="opt"><input type="radio" name="tpl" value="simple" checked><span><b>Простой</b><br><small class="muted">Карта, наличные, накопления. Конверты на карте: еда, транспорт, быт, развлечения, обязательные, прочее; подушка и цели — на накопительном.</small></span></label>
+    <label class="opt"><input type="radio" name="tpl" value="envelopes"><span><b>Конверты по счетам</b><br><small class="muted">Отдельный счёт под еду, платежи, подушку и цели — деньги физически разложены по накопительным счетам.</small></span></label>
+    <label>Дата старта учёта<input type="date" name="date" value="${C.today()}" required></label>
+    <label class="check"><input type="checkbox" name="kit" checked> Положить инструкции для ассистентов и инструменты проверки (README, AGENTS.md, INPUT.md, tools/)</label>
+    ${err ? `<p class="err">${esc(err)}</p>` : ''}
+    <button class="btn primary" type="submit">Создать</button>
+    <p class="muted small">Ничего, кроме файлов в вашем репозитории, не создаётся. Данные никуда не отправляются.</p>
+  </form>`;
+}
+
+async function initRepo(fd) {
+  const tpl = await (await fetch(`./templates/${fd.get('tpl') === 'envelopes' ? 'envelopes' : 'simple'}.json`, { cache: 'no-store' })).json();
+  tpl.opening = { date: fd.get('date'), balances: {} };
+  if (fd.get('kit')) {
+    for (const f of KIT) {
+      if (await S.repo.exists(f)) continue;
+      const text = await (await fetch(`./kit/${f}`, { cache: 'no-store' })).text();
+      await S.repo.putText(f, text, `init: ${f}`);
+    }
+  }
+  await S.repo.putJSON('data/config.json', tpl, undefined, 'init: стартовая структура');
 }

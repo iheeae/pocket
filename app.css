@@ -342,3 +342,96 @@ details summary { cursor: pointer; padding: 8px 0 4px; }
 .selmode .tx .tx-ico { display: none; }
 .selmode .tx .tick { display: grid; width: 36px; height: 36px; place-items: center; border-radius: 11px; border: 2px solid var(--line); }
 .selmode .tx.sel .tick { background: var(--accent); border-color: var(--accent); color: #fff; }
+.row-ico { display: grid; grid-template-columns: 74px 1fr; gap: 10px; }
+.row-ico input[name=icon] { text-align: center; font-size: 20px; }
+.tx-ico.emo { font-size: 18px; background: var(--surface-2); }
+.addchip { border: 1px dashed var(--line) !important; background: none !important; color: var(--accent) !important; }
+.acc-h { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center; }
+.acc-tools { display: flex; gap: 4px; }
+.env-wrap { display: grid; grid-template-columns: 1fr 32px; gap: 6px; align-items: center; border-top: 1px solid var(--line); }
+.env-wrap:first-of-type { border-top: 0; }
+.env-wrap .env { border-top: 0; }
+.init .opt { flex-direction: row; gap: 10px; align-items: flex-start; color: var(--text); background: var(--surface-2); padding: 10px 12px; border-radius: 12px; }
+.init .opt input { width: auto; margin-top: 4px; }
+
+/* ================= Анимации ================= */
+:root { --ease-out: cubic-bezier(.2, .8, .2, 1); --ease-spring: cubic-bezier(.34, 1.4, .64, 1); }
+
+@keyframes fadeUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+@keyframes growY { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+@keyframes draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes pop { 0% { transform: scale(.6); opacity: 0; } 70% { transform: scale(1.08); } 100% { transform: scale(1); opacity: 1; } }
+@keyframes shimmer { from { background-position: -200% 0; } to { background-position: 200% 0; } }
+@keyframes tick { 0% { transform: scale(.5); } 60% { transform: scale(1.2); } 100% { transform: scale(1); } }
+
+/* смена экрана: карточки появляются каскадом */
+main.enter > * { animation: fadeUp .38s var(--ease-out) both; }
+main.enter > *:nth-child(1) { animation-delay: 0ms; }
+main.enter > *:nth-child(2) { animation-delay: 35ms; }
+main.enter > *:nth-child(3) { animation-delay: 70ms; }
+main.enter > *:nth-child(4) { animation-delay: 105ms; }
+main.enter > *:nth-child(5) { animation-delay: 140ms; }
+main.enter > *:nth-child(6) { animation-delay: 175ms; }
+main.enter > *:nth-child(7) { animation-delay: 210ms; }
+main.enter > *:nth-child(n+8) { animation-delay: 240ms; }
+
+/* полосы прогресса и горизонтальные столбцы растут */
+.hbar-fill, .prog-fill { width: 0; transition: width .7s var(--ease-out); }
+
+/* столбцы графиков растут снизу, линии прорисовываются */
+.cols .col { transform-box: fill-box; transform-origin: 50% 100%; animation: growY .55s var(--ease-out) both; }
+.cols .col.s2 { animation-delay: 60ms; }
+.cols.static .col { animation: none; }
+.lines .line:not(.dash) { stroke-dasharray: 1; stroke-dashoffset: 0; animation: draw .9s var(--ease-out) both; }
+.lines.static .line { animation: none; }
+.lines .line.dash { animation: fadeIn .5s ease both; }
+.cal-cell { animation: pop .35s var(--ease-out) both; }
+.cal-cell:nth-child(7n+1) { animation-delay: 20ms; } .cal-cell:nth-child(7n+2) { animation-delay: 40ms; } .cal-cell:nth-child(7n+3) { animation-delay: 60ms; }
+.cal-cell:nth-child(7n+4) { animation-delay: 80ms; } .cal-cell:nth-child(7n+5) { animation-delay: 100ms; } .cal-cell:nth-child(7n+6) { animation-delay: 120ms; }
+
+/* отклик на нажатие */
+.btn, .chip, .icon-btn, .tx, .env, .hbar, .cfg-link, .cfg-main, .place, .tpl, .card.loan, .plan-card, .card.alert, #nav button, .seg button, .chk {
+  transition: transform .15s var(--ease-out), background-color .2s ease, color .2s ease, box-shadow .2s ease, opacity .2s ease;
+}
+.btn:active, .chip:active, .icon-btn:active, .tpl:active, .seg button:active { transform: scale(.95); }
+.tx:active, .env:active, .hbar:active, .cfg-link:active, .cfg-main:active, .place:active { transform: scale(.985); background: var(--surface-2); border-radius: 10px; }
+.card.loan:active, .plan-card:active, .card.alert:active { transform: scale(.985); }
+@media (hover: hover) {
+  .tx:hover, .env:hover, .cfg-link:hover, .place:hover { background: color-mix(in srgb, var(--surface-2) 60%, transparent); border-radius: 10px; }
+  .btn:hover { filter: brightness(1.08); }
+}
+
+/* нижняя панель и кнопка «+» */
+#nav button.on .ni { animation: pop .35s var(--ease-spring); }
+#nav button .ni { transition: transform .2s var(--ease-out); }
+.fab { transition: transform .25s var(--ease-spring), box-shadow .25s ease; }
+.fab:active { transform: scale(.9) rotate(90deg); }
+.fab:not([hidden]) { animation: pop .4s var(--ease-spring) both; }
+
+/* лист снизу: пружина, затемнение */
+.sheet { transition: transform .32s var(--ease-out); }
+.sheet-wrap { transition: background .25s ease; }
+.sheet-body-anim > * { animation: fadeUp .3s var(--ease-out) both; }
+.seg button.on { animation: fadeIn .2s ease; }
+.catgrid .chip span { transition: background-color .18s ease, color .18s ease, transform .15s var(--ease-out); }
+.catgrid .chip input:checked + span { animation: pop .25s var(--ease-spring); }
+
+/* галочки, тосты, прочее */
+.pli.done .chk { animation: tick .3s var(--ease-spring); }
+.pli { transition: opacity .2s ease; }
+.toast { transition: transform .3s var(--ease-spring), opacity .25s ease; }
+.tip { animation: fadeIn .12s ease; }
+.badge.warn { animation: pop .4s var(--ease-spring) both; }
+details > *:not(summary) { animation: fadeUp .25s var(--ease-out) both; }
+.hero .big { animation: fadeUp .45s var(--ease-out) both; }
+
+/* скелетон загрузки */
+.skel { display: flex; flex-direction: column; gap: 12px; padding-top: 8px; }
+.skel i { display: block; height: 86px; border-radius: var(--radius); background: linear-gradient(90deg, var(--surface) 25%, var(--surface-2) 50%, var(--surface) 75%); background-size: 200% 100%; animation: shimmer 1.3s linear infinite; }
+.skel i:first-child { height: 70px; width: 60%; }
+.skel i:nth-child(3) { height: 160px; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .001ms !important; animation-delay: 0ms !important; transition-duration: .001ms !important; }
+}

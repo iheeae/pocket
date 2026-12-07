@@ -1,0 +1,288 @@
+{
+  "version": 1,
+  "currency": "RUB",
+  "period_income_min": 20000,
+  "period_days": 15,
+  "opening": {
+    "date": "",
+    "balances": {}
+  },
+  "loans": [],
+  "recurring": [],
+  "rules": [],
+  "templates": [],
+  "accounts": [
+    {
+      "id": "card",
+      "name": "Карта",
+      "kind": "card",
+      "icon": "💳"
+    },
+    {
+      "id": "food",
+      "name": "Еда",
+      "kind": "savings",
+      "accrual": "daily",
+      "default_envelope": "food",
+      "icon": "🍽"
+    },
+    {
+      "id": "bills",
+      "name": "Платежи",
+      "kind": "savings",
+      "accrual": "daily",
+      "default_envelope": "bills",
+      "icon": "📌"
+    },
+    {
+      "id": "reserve",
+      "name": "Подушка",
+      "kind": "savings",
+      "accrual": "min",
+      "default_envelope": "reserve",
+      "icon": "🛟"
+    },
+    {
+      "id": "goals",
+      "name": "Цели",
+      "kind": "savings",
+      "accrual": "min",
+      "icon": "🎯"
+    },
+    {
+      "id": "cash",
+      "name": "Наличные",
+      "kind": "cash",
+      "icon": "💵"
+    }
+  ],
+  "envelopes": [
+    {
+      "id": "transport",
+      "name": "Транспорт",
+      "account": "card",
+      "type": "period",
+      "icon": "🚌"
+    },
+    {
+      "id": "household",
+      "name": "Быт",
+      "account": "card",
+      "type": "period",
+      "icon": "🧺"
+    },
+    {
+      "id": "fun",
+      "name": "Кафе и развлечения",
+      "account": "card",
+      "type": "period",
+      "icon": "🎉"
+    },
+    {
+      "id": "other",
+      "name": "Прочее",
+      "account": "card",
+      "type": "period",
+      "icon": "•"
+    },
+    {
+      "id": "food",
+      "name": "Еда",
+      "account": "food",
+      "type": "period",
+      "icon": "🍽"
+    },
+    {
+      "id": "bills",
+      "name": "Платежи",
+      "account": "bills",
+      "type": "fixed",
+      "icon": "📌"
+    },
+    {
+      "id": "reserve",
+      "name": "Подушка",
+      "account": "reserve",
+      "type": "reserve",
+      "target_months": 3,
+      "icon": "🛟"
+    },
+    {
+      "id": "trip",
+      "name": "Отпуск",
+      "account": "goals",
+      "type": "goal",
+      "icon": "🏖"
+    },
+    {
+      "id": "tech",
+      "name": "Техника",
+      "account": "goals",
+      "type": "goal",
+      "icon": "💻"
+    },
+    {
+      "id": "someday",
+      "name": "Неопределённое",
+      "account": "goals",
+      "type": "goal",
+      "icon": "✨"
+    }
+  ],
+  "categories": [
+    {
+      "id": "groceries",
+      "name": "Продукты",
+      "kind": "out",
+      "envelope": "food",
+      "icon": "🛒"
+    },
+    {
+      "id": "delivery",
+      "name": "Доставка еды",
+      "kind": "out",
+      "envelope": "food",
+      "icon": "🛵"
+    },
+    {
+      "id": "cafe",
+      "name": "Кафе",
+      "kind": "out",
+      "envelope": "fun",
+      "icon": "☕"
+    },
+    {
+      "id": "fun",
+      "name": "Развлечения",
+      "kind": "out",
+      "envelope": "fun",
+      "icon": "🎬"
+    },
+    {
+      "id": "taxi",
+      "name": "Такси",
+      "kind": "out",
+      "envelope": "transport",
+      "icon": "🚕"
+    },
+    {
+      "id": "transit",
+      "name": "Общ. транспорт",
+      "kind": "out",
+      "envelope": "transport",
+      "icon": "🚇"
+    },
+    {
+      "id": "fuel",
+      "name": "Бензин",
+      "kind": "out",
+      "envelope": "transport",
+      "icon": "⛽"
+    },
+    {
+      "id": "household",
+      "name": "Бытовое",
+      "kind": "out",
+      "envelope": "household",
+      "icon": "🧴"
+    },
+    {
+      "id": "clothes",
+      "name": "Одежда",
+      "kind": "out",
+      "envelope": "household",
+      "icon": "👕"
+    },
+    {
+      "id": "health",
+      "name": "Здоровье",
+      "kind": "out",
+      "envelope": "household",
+      "icon": "💊"
+    },
+    {
+      "id": "utilities",
+      "name": "Коммуналка",
+      "kind": "out",
+      "envelope": "bills",
+      "icon": "🏠"
+    },
+    {
+      "id": "phone",
+      "name": "Связь и интернет",
+      "kind": "out",
+      "envelope": "bills",
+      "icon": "📱"
+    },
+    {
+      "id": "subs",
+      "name": "Подписки",
+      "kind": "out",
+      "envelope": "bills",
+      "icon": "🔁"
+    },
+    {
+      "id": "loan",
+      "name": "Кредит",
+      "kind": "out",
+      "envelope": "bills",
+      "icon": "🏦",
+      "loan": true
+    },
+    {
+      "id": "gifts",
+      "name": "Подарки",
+      "kind": "out",
+      "envelope": "other",
+      "icon": "🎁"
+    },
+    {
+      "id": "fees",
+      "name": "Комиссии и штрафы",
+      "kind": "out",
+      "envelope": "other",
+      "icon": "🧾"
+    },
+    {
+      "id": "other",
+      "name": "Прочее",
+      "kind": "out",
+      "envelope": "other",
+      "icon": "•"
+    },
+    {
+      "id": "salary",
+      "name": "Зарплата",
+      "kind": "in",
+      "icon": "💼"
+    },
+    {
+      "id": "side",
+      "name": "Подработка",
+      "kind": "in",
+      "icon": "🛠"
+    },
+    {
+      "id": "interest",
+      "name": "Проценты",
+      "kind": "in",
+      "icon": "📈"
+    },
+    {
+      "id": "refund",
+      "name": "Возврат",
+      "kind": "in",
+      "icon": "↩"
+    },
+    {
+      "id": "other_in",
+      "name": "Прочий доход",
+      "kind": "in",
+      "icon": "＋"
+    }
+  ],
+  "defaults": {
+    "account": "card",
+    "payments": "bills"
+  }
+}

@@ -87,6 +87,14 @@ export class Repo {
     });
   }
 
+  putText(path, text, message, sha) {
+    return this.req('PUT', `/contents/${encodePath(path)}`, { message, branch: this.branch, content: b64encode(text), ...(sha ? { sha } : {}) });
+  }
+
+  async exists(path) {
+    return !!(await this.req('GET', `/contents/${encodePath(path)}?ref=${encodeURIComponent(this.branch)}`));
+  }
+
   // fn получает копию текущих данных (или init) и возвращает новые.
   async mutateJSON(path, fn, message, init) {
     for (let attempt = 0; attempt < 4; attempt++) {

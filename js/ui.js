@@ -49,7 +49,9 @@ export function parseAmount(s) {
 
 export function openSheet(html) {
   const sh = $('#sheet');
-  $('#sheet-body').innerHTML = html;
+  const body = $('#sheet-body');
+  body.innerHTML = html;
+  body.classList.toggle('sheet-body-anim', sh.hidden);
   sh.hidden = false;
   requestAnimationFrame(() => sh.classList.add('open'));
 }

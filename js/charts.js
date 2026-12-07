@@ -23,10 +23,14 @@ export function barsHTML(items, fmt, { limit = 7, onClick = 'cat' } = {}) {
     .join('')}</div>`;
 }
 
+// Ширина ставится кадром позже — чтобы полоса плавно «выросла» от нуля.
 export function applyWidths(root) {
-  root.querySelectorAll('[data-w]').forEach((el) => {
-    el.style.width = `${Math.max(0.5, Math.min(100, +el.dataset.w))}%`;
-  });
+  const els = [...root.querySelectorAll('[data-w]')];
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    els.forEach((el) => {
+      el.style.width = `${Math.max(0.5, Math.min(100, +el.dataset.w))}%`;
+    });
+  }));
 }
 
 function niceMax(v) {
@@ -138,7 +142,7 @@ export function lineSVG(series, width, height = 170, { marker } = {}) {
   const xl = [x0, (x0 + x1) / 2, x1].map((t, k) => `<text x="${padL + (k / 2) * w}" y="${height - 5}" class="axis" text-anchor="${['start', 'middle', 'end'][k]}">${lbl(t)}</text>`).join('');
   const paths = series.map((s) => {
     const d = s.points.map((p, k) => `${k ? 'L' : 'M'}${X(p.x).toFixed(1)},${Y(p.y).toFixed(1)}`).join(' ');
-    return `<path class="line ${s.cls || 's1'} ${s.dashed ? 'dash' : ''}" d="${d}"/>`;
+    return `<path class="line ${s.cls || 's1'} ${s.dashed ? 'dash' : ''}" ${s.dashed ? '' : 'pathLength="1"'} d="${d}"/>`;
   }).join('');
   const mk = marker ? `<line class="today" x1="${X(marker)}" x2="${X(marker)}" y1="${padT}" y2="${padT + h}"/>` : '';
   return `<svg class="lines" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" data-x0="${x0}" data-x1="${x1}" data-padl="${padL}" data-w="${w}">${grid}${mk}${paths}${xl}<line class="cross" y1="${padT}" y2="${padT + h}" x1="-10" x2="-10"/><g class="dots"></g></svg>`;
