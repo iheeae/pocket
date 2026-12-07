@@ -4,7 +4,7 @@ import * as V from './vault.js';
 import { $, $$, esc, toast, download, parseAmount, openSheet, closeSheet } from './ui.js';
 import { barsHTML, applyWidths, columnsSVG, attachTooltip } from './charts.js';
 
-const APP_VERSION = '0.1.0';
+const APP_VERSION = '0.2.0';
 const LOCK_AFTER_MS = 5 * 60 * 1000;
 
 // Защита от встраивания в чужие страницы.
@@ -133,14 +133,14 @@ function fail(e) {
 
 // ---------- навигация ----------
 
-const TITLES = { home: 'Обзор', ops: 'Операции', env: 'Конверты', rep: 'Отчёты', q: 'Вопросы', set: 'Настройки' };
+const TITLES = { home: 'Обзор', ops: 'Операции', env: 'Конверты', rep: 'Отчёты', q: 'Вопросы', set: 'Настройки', 'cfg-cat': 'Категории', 'cfg-env': 'Конверты и цели', 'cfg-acc': 'Счета', 'cfg-open': 'Входящие остатки', 'cfg-gen': 'Общие' };
 
 function go(view) {
   if (!S.repo) return;
   S.view = view;
   $('#title').textContent = TITLES[view];
   $$('#nav [data-view]').forEach((b) => b.classList.toggle('on', b.dataset.view === view));
-  const r = { home: renderHome, ops: renderOps, env: renderEnv, rep: renderReports, q: renderQuestions, set: renderSettings }[view];
+  const r = { home: renderHome, ops: renderOps, env: renderEnv, rep: renderReports, q: renderQuestions, set: renderSettings, 'cfg-cat': renderCfgCat, 'cfg-env': renderCfgEnv, 'cfg-acc': renderCfgAcc, 'cfg-open': renderCfgOpen, 'cfg-gen': renderCfgGen }[view];
   $('#main').innerHTML = r();
   applyWidths($('#main'));
   if (view === 'rep') mountColumns();
@@ -211,7 +211,8 @@ function renderHome() {
   const ps = C.periodStart(S.config, tx);
   const t = C.totals(tx, ps, C.today());
   const qs = tx.filter((t) => t.q && !t.a);
-  const spend = [...x.env.values()].filter((e) => e.type === 'period' || (e.type === 'unalloc' && Math.abs(R.budget[e.id] || 0) >= 1 && e.account === 'card'));
+  const nz = (e) => Math.abs(R.budget[e.id] || 0) >= 1;
+  const spend = [...x.env.values()].filter((e) => (e.type === 'period' && (!e.archived || nz(e))) || (e.type === 'unalloc' && nz(e)));
   const recent = C.sortTx(tx).reverse().slice(0, 6);
 
   return `
@@ -288,7 +289,10 @@ function renderEnv() {
   const x = ix();
   const cards = S.config.accounts
     .map((a) => {
-      const envs = [...x.env.values()].filter((e) => e.account === a.id && (e.type !== 'unalloc' || Math.abs(R.budget[e.id] || 0) >= 0.01 || a.id === 'card' || a.id === 'goals'));
+      const nz = (e) => Math.abs(R.budget[e.id] || 0) >= 0.01;
+      const real = [...x.env.values()].filter((e) => e.account === a.id && e.type !== 'unalloc' && (!e.archived || nz(e)));
+      const envs = [...x.env.values()].filter((e) => e.account === a.id && (e.type !== 'unalloc' ? (!e.archived || nz(e)) : nz(e) || real.length > 1));
+      if (a.archived && !R.money[a.id]) return '';
       const gap = R.gaps.find((g) => g.account === a.id);
       if (a.kind === 'cash' && !R.money[a.id] && !gap) return '';
       const single = envs.length === 1 && envs[0].id === C.defaultEnvelope(S.config, a.id);
@@ -392,7 +396,17 @@ function renderQuestions() {
 
 function renderSettings() {
   const th = localStorage.getItem('pocket.theme') || 'auto';
+  const ref = (v, n, sub) => `<button class="cfg-link" data-act="nav" data-view="${v}"><span>${n}</span><span class="muted small">${sub}</span><span class="chev">›</span></button>`;
+  const cnt = (l) => l.filter((x) => !x.archived).length;
   return `
+  <section class="card">
+    <h3>Справочники</h3>
+    ${ref('cfg-cat', 'Категории', cnt(S.config.categories))}
+    ${ref('cfg-env', 'Конверты и цели', cnt(S.config.envelopes))}
+    ${ref('cfg-acc', 'Счета', cnt(S.config.accounts))}
+    ${ref('cfg-open', 'Входящие остатки', S.config.opening?.date ? 'с ' + C.fmtDate(S.config.opening.date) : '')}
+    ${ref('cfg-gen', 'Общие', '')}
+  </section>
   <section class="card">
     <h3>Репозиторий</h3>
     <p>${esc(S.repo.owner)}/${esc(S.repo.repo)} · ветка ${esc(S.repo.branch)}</p>
@@ -423,15 +437,15 @@ function txSheet(t = null, preset = {}) {
 }
 
 function accOptions(sel, exclude) {
-  return S.config.accounts.filter((a) => a.id !== exclude).map((a) => `<option value="${a.id}" ${a.id === sel ? 'selected' : ''}>${esc(a.name)}</option>`).join('');
+  return S.config.accounts.filter((a) => a.id !== exclude && (!a.archived || a.id === sel)).map((a) => `<option value="${a.id}" ${a.id === sel ? 'selected' : ''}>${esc(a.name)}</option>`).join('');
 }
 
 function envOptions(sel, accId) {
   const x = ix();
   const groups = S.config.accounts
-    .filter((a) => !accId || a.id === accId)
+    .filter((a) => (!accId || a.id === accId) && (!a.archived || a.id === accId))
     .map((a) => {
-      const envs = [...x.env.values()].filter((e) => e.account === a.id);
+      const envs = [...x.env.values()].filter((e) => e.account === a.id && (!e.archived || e.id === sel));
       return `<optgroup label="${esc(a.name)}">${envs.map((e) => `<option value="${e.id}" ${e.id === sel ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</optgroup>`;
     });
   return groups.join('');
@@ -441,7 +455,7 @@ function drawSheet() {
   const { orig, cur: t } = sheetState;
   const types = [['expense', 'Расход'], ['income', 'Доход'], ['transfer', 'Перевод'], ['alloc', 'Конверт']];
   const kind = t.type === 'income' ? 'in' : 'out';
-  const cats = S.config.categories.filter((c) => c.kind === kind);
+  const cats = S.config.categories.filter((c) => c.kind === kind && (!c.archived || c.id === t.category));
   const isAdjust = t.type === 'adjust';
   const amountVal = t._raw ?? (isAdjust ? t.delta : t.amount) ?? '';
 
@@ -452,7 +466,7 @@ function drawSheet() {
     <label>Счёт<select name="account">${accOptions(t.account)}</select></label>`;
   } else if (t.type === 'transfer') {
     const from = t.account || 'card';
-    const to = t.to && t.to !== from ? t.to : S.config.accounts.find((a) => a.id !== from).id;
+    const to = t.to && t.to !== from ? t.to : S.config.accounts.find((a) => a.id !== from && !a.archived).id;
     fields = `
     <div class="row2">
       <label>Откуда<select name="account" data-redraw>${accOptions(from)}</select></label>
@@ -465,8 +479,8 @@ function drawSheet() {
     <label class="check"><input type="checkbox" name="nobudget" ${t.budget === false ? 'checked' : ''}> Возврат за трату (конверты не трогать)</label>`;
   } else if (t.type === 'alloc') {
     fields = `
-    <label>Из конверта<select name="envelope">${envOptions(t.envelope || '@card')}</select></label>
-    <label>В конверт<select name="to_envelope">${envOptions(t.to_envelope || 'transport')}</select></label>
+    <label>Из конверта<select name="envelope">${envOptions(t.envelope || C.defaultEnvelope(S.config, S.config.accounts[0].id))}</select></label>
+    <label>В конверт<select name="to_envelope">${envOptions(t.to_envelope)}</select></label>
     <p class="muted small">Деньги не двигаются — меняется только разметка бюджета.</p>`;
   } else if (isAdjust) {
     fields = `<label>Счёт<select name="account">${accOptions(t.account)}</select></label><p class="muted small">Корректировка: плюс или минус к остатку счёта.</p>`;
@@ -606,6 +620,7 @@ function onClick(e) {
     return;
   }
   const act = b.dataset.act;
+  if (act.startsWith('cfg-')) return cfgAction(act, b);
   switch (act) {
     case 'nav':
       if (b.dataset.view === 'q') S.filter = {};
@@ -730,6 +745,14 @@ function readSheetSafe() {
 }
 
 function onChange(e) {
+  if (e.target.matches('[data-cfg-redraw]')) {
+    const f = e.target.form;
+    const fd = new FormData(f);
+    const id = f.dataset.id || null;
+    const base = S.config.categories.find((c) => c.id === id) || {};
+    cfgSheet('cat', id, null, { ...base, name: fd.get('name'), kind: e.target.value, envelope: base.envelope || S.config.envelopes.find((x) => !x.archived)?.id });
+    return;
+  }
   if (e.target.matches('[data-redraw]')) {
     readSheetSafe();
     const t = sheetState.cur;
@@ -813,6 +836,30 @@ async function onSubmit(e) {
     return;
   }
 
+  if (kind === 'cfg') return submitCfg(f);
+  if (kind === 'cfg-open') {
+    const date = fd.get('date');
+    const balances = {};
+    for (const a of S.config.accounts) {
+      const v = num(fd.get(`b_${a.id}`));
+      if (v) balances[a.id] = v;
+    }
+    busy(async () => {
+      await saveConfig((d) => ({ ...d, opening: { date, balances } }), 'входящие остатки');
+      toast('Сохранено');
+      go('home');
+    });
+    return;
+  }
+  if (kind === 'cfg-gen') {
+    const v = num(fd.get('pim'));
+    busy(async () => {
+      await saveConfig((d) => ({ ...d, period_income_min: v ?? 20000 }), 'общие');
+      toast('Сохранено');
+      rerender();
+    });
+    return;
+  }
   if (kind === 'answer') {
     const t = findTx(f.dataset.id);
     if (!t) return;
@@ -838,4 +885,284 @@ function plural(n, one, few, many) {
   if (m10 === 1 && m100 !== 11) return one;
   if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few;
   return many;
+}
+
+// ================= Справочники: редактирование config =================
+
+const TYPE_NAMES = { period: 'на период', fixed: 'обязательные', reserve: 'подушка', goal: 'цель' };
+const KIND_NAMES = { card: 'карта', savings: 'накопительный', cash: 'наличные', other: 'другое' };
+const ACCRUAL_NAMES = { '': 'без процентов', daily: 'на ежедневный остаток', min: 'на минимальный остаток' };
+
+const TR = { а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'e', ж: 'zh', з: 'z', и: 'i', й: 'y', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'h', ц: 'c', ч: 'ch', ш: 'sh', щ: 'sch', ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya' };
+function slug(name, taken) {
+  let b = name.toLowerCase().split('').map((c) => TR[c] ?? c).join('').replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 24) || 'x';
+  let id = b, i = 2;
+  while (taken.has(id)) id = `${b}_${i++}`;
+  return id;
+}
+
+function usage() {
+  const tx = allTx();
+  const u = { cat: new Map(), env: new Map(), acc: new Map() };
+  const inc = (m, k) => k && m.set(k, (m.get(k) || 0) + 1);
+  for (const t of tx) {
+    inc(u.cat, t.category);
+    inc(u.env, t.envelope);
+    inc(u.env, t.to_envelope);
+    inc(u.acc, t.account);
+    inc(u.acc, t.to);
+  }
+  return u;
+}
+
+async function saveConfig(fn, msg) {
+  const r = await S.repo.mutateJSON('data/config.json', fn, `app: настройки — ${msg}`);
+  S.config = r.data;
+}
+
+const back = '<button class="btn link back" data-act="nav" data-view="set">← Настройки</button>';
+const moveBtns = (kind, id) => `<span class="mv"><button class="icon-btn sm" data-act="cfg-move" data-kind="${kind}" data-id="${esc(id)}" data-dir="-1" aria-label="Выше">↑</button><button class="icon-btn sm" data-act="cfg-move" data-kind="${kind}" data-id="${esc(id)}" data-dir="1" aria-label="Ниже">↓</button></span>`;
+
+function cfgRow(kind, item, sub) {
+  return `<div class="cfg-row ${item.archived ? 'arch' : ''}">
+    <button class="cfg-main" data-act="cfg-edit" data-kind="${kind}" data-id="${esc(item.id)}"><span>${esc(item.name)}</span><span class="muted small">${sub}</span></button>
+    ${item.archived ? '' : moveBtns(kind, item.id)}
+  </div>`;
+}
+
+function renderCfgCat() {
+  const x = ix();
+  const part = (kind, title) => {
+    const list = S.config.categories.filter((c) => c.kind === kind);
+    const act = list.filter((c) => !c.archived), arch = list.filter((c) => c.archived);
+    return `<section class="card"><div class="h3row"><h3>${title}</h3><button class="btn link" data-act="cfg-new" data-kind="cat" data-sub="${kind}">+ Добавить</button></div>
+      ${act.map((c) => cfgRow('cat', c, kind === 'out' ? esc(x.env.get(c.envelope)?.name || 'без конверта') : '')).join('')}
+      ${arch.length ? `<details><summary class="muted small">Архив (${arch.length})</summary>${arch.map((c) => cfgRow('cat', c, 'в архиве')).join('')}</details>` : ''}
+    </section>`;
+  };
+  return `${back}${part('out', 'Расходы')}${part('in', 'Доходы')}`;
+}
+
+function renderCfgEnv() {
+  const R = C.compute(S.config, allTx());
+  return `${back}<p class="muted small">Конверт — это бюджет внутри счёта. Цели: сумма и срок, приложение посчитает, сколько откладывать за период.</p>
+  ${S.config.accounts.filter((a) => !a.archived).map((a) => {
+    const list = S.config.envelopes.filter((e) => e.account === a.id);
+    return `<section class="card"><div class="h3row"><h3>${esc(a.name)}</h3><button class="btn link" data-act="cfg-new" data-kind="env" data-sub="${a.id}">+ Конверт</button></div>
+      ${list.filter((e) => !e.archived).map((e) => cfgRow('env', e, `${TYPE_NAMES[e.type] || e.type}${e.target ? ` · цель ${fmt(e.target)}` : ''}${e.deadline ? ` до ${C.fmtDate(e.deadline)}` : ''} · ${fmt(R.budget[e.id] || 0)}`)).join('') || '<p class="muted small">Конвертов нет — все деньги счёта в «Нераспределено».</p>'}
+      ${list.some((e) => e.archived) ? `<details><summary class="muted small">Архив</summary>${list.filter((e) => e.archived).map((e) => cfgRow('env', e, 'в архиве')).join('')}</details>` : ''}
+    </section>`;
+  }).join('')}`;
+}
+
+function renderCfgAcc() {
+  const R = C.compute(S.config, allTx());
+  const act = S.config.accounts.filter((a) => !a.archived), arch = S.config.accounts.filter((a) => a.archived);
+  return `${back}<section class="card"><div class="h3row"><h3>Счета</h3><button class="btn link" data-act="cfg-new" data-kind="acc">+ Счёт</button></div>
+    ${act.map((a) => cfgRow('acc', a, `${KIND_NAMES[a.kind] || a.kind}${a.rate ? ` · ${a.rate}%` : ''} · ${fmt(R.money[a.id] || 0)}`)).join('')}
+    ${arch.length ? `<details><summary class="muted small">Архив (${arch.length})</summary>${arch.map((a) => cfgRow('acc', a, 'в архиве')).join('')}</details>` : ''}
+  </section>`;
+}
+
+function renderCfgOpen() {
+  const op = S.config.opening || { date: C.today(), balances: {} };
+  return `${back}<form class="card" data-form="cfg-open">
+    <p class="muted small">Сколько было на каждом счёте в день старта учёта. Операции раньше этой даты в расчёте не участвуют.</p>
+    <label>Дата старта<input type="date" name="date" value="${esc(op.date)}" required></label>
+    ${S.config.accounts.filter((a) => !a.archived || op.balances?.[a.id]).map((a) => `<label>${esc(a.name)}<input name="b_${a.id}" inputmode="decimal" value="${op.balances?.[a.id] ?? ''}" placeholder="0"></label>`).join('')}
+    <button class="btn primary" type="submit">Сохранить</button>
+  </form>`;
+}
+
+function renderCfgGen() {
+  return `${back}<form class="card" data-form="cfg-gen">
+    <label>Доход, с которого начинается новый период, ₽<input name="pim" inputmode="numeric" value="${S.config.period_income_min ?? 20000}"></label>
+    <p class="muted small">Период на обзоре и в отчётах считается с последнего дохода не меньше этой суммы.</p>
+    <button class="btn primary" type="submit">Сохранить</button>
+  </form>`;
+}
+
+function cfgSheet(kind, id, sub, override) {
+  const isNew = !id;
+  const x = ix();
+  const u = usage();
+  let item, body;
+  if (kind === 'cat') {
+    item = override || (isNew ? { kind: sub || 'out', envelope: S.config.envelopes.find((e) => !e.archived)?.id } : S.config.categories.find((c) => c.id === id));
+    body = `
+      <label>Название<input name="name" value="${esc(item.name || '')}" required maxlength="40"></label>
+      <label>Тип<select name="kind" data-cfg-redraw><option value="out" ${item.kind === 'out' ? 'selected' : ''}>Расход</option><option value="in" ${item.kind === 'in' ? 'selected' : ''}>Доход</option></select></label>
+      ${item.kind === 'out' ? `<label>Конверт<select name="envelope">${envOptions(item.envelope)}</select></label>
+      ${!isNew && u.cat.get(id) ? `<label class="check"><input type="checkbox" name="keep_old"> Старые операции оставить в прежнем конверте</label><p class="muted small">Без галки прошлые траты этой категории тоже переедут в новый конверт, и остатки пересчитаются.</p>` : ''}` : ''}
+      ${!isNew ? `<p class="muted small">Операций с этой категорией: ${u.cat.get(id) || 0}</p>` : ''}`;
+  } else if (kind === 'env') {
+    item = isNew ? { account: sub, type: 'period' } : S.config.envelopes.find((e) => e.id === id);
+    body = `
+      <label>Название<input name="name" value="${esc(item.name || '')}" required maxlength="40"></label>
+      <div class="row2">
+        <label>Счёт<select name="account">${accOptions(item.account)}</select></label>
+        <label>Тип<select name="type">${Object.entries(TYPE_NAMES).map(([k, n]) => `<option value="${k}" ${item.type === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+      </div>
+      <div class="row2">
+        <label>Цель, ₽<input name="target" inputmode="decimal" value="${item.target ?? ''}" placeholder="нет"></label>
+        <label>Срок<input type="date" name="deadline" value="${esc(item.deadline || '')}"></label>
+      </div>
+      <label>Лимит на период, ₽<input name="limit" inputmode="decimal" value="${item.limit ?? ''}" placeholder="нет"></label>
+      ${item.type === 'reserve' ? `<label>Цель подушки, месяцев расходов<input name="target_months" inputmode="numeric" value="${item.target_months ?? ''}"></label>` : ''}
+      <label>Заметка<input name="note" value="${esc(item.note || '')}" maxlength="200"></label>`;
+  } else {
+    item = isNew ? { kind: 'savings', accrual: 'min' } : S.config.accounts.find((a) => a.id === id);
+    const envs = S.config.envelopes.filter((e) => e.account === item.id && !e.archived);
+    body = `
+      <label>Название<input name="name" value="${esc(item.name || '')}" required maxlength="40"></label>
+      <div class="row2">
+        <label>Вид<select name="kind">${Object.entries(KIND_NAMES).map(([k, n]) => `<option value="${k}" ${item.kind === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+        <label>Ставка, % годовых<input name="rate" inputmode="decimal" value="${item.rate ?? ''}" placeholder="нет"></label>
+      </div>
+      <label>Проценты<select name="accrual">${Object.entries(ACCRUAL_NAMES).map(([k, n]) => `<option value="${k}" ${(item.accrual || '') === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+      ${!isNew ? `<label>Куда падают деньги по умолчанию<select name="default_envelope"><option value="">Нераспределено</option>${envs.map((e) => `<option value="${e.id}" ${item.default_envelope === e.id ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</select></label>` : `<label class="check"><input type="checkbox" name="mk_env" checked> Сразу создать одноимённый конверт-цель</label>`}
+      <label>Заметка<input name="note" value="${esc(item.note || '')}" maxlength="200"></label>`;
+  }
+  const used = !isNew && ((kind === 'cat' && u.cat.get(id)) || (kind === 'env' && (u.env.get(id) || S.config.categories.some((c) => c.envelope === id) || S.config.accounts.some((a) => a.default_envelope === id))) || (kind === 'acc' && (u.acc.get(id) || S.config.envelopes.some((e) => e.account === id) || S.config.opening?.balances?.[id])));
+  const title = { cat: 'Категория', env: 'Конверт', acc: 'Счёт' }[kind];
+  openSheet(`<form data-form="cfg" data-kind="${kind}" data-id="${esc(id || '')}" class="cfgform" autocomplete="off">
+    <div class="sheet-h"><b>${isNew ? `Новый: ${title.toLowerCase()}` : title}</b><button type="button" class="btn link" data-act="sheet-close">Закрыть</button></div>
+    ${body}
+    <div class="sheet-actions">
+      ${!isNew ? (item.archived ? `<button type="button" class="btn" data-act="cfg-arch" data-kind="${kind}" data-id="${esc(id)}" data-v="0">Вернуть из архива</button>`
+        : used ? `<button type="button" class="btn danger" data-act="cfg-arch" data-kind="${kind}" data-id="${esc(id)}" data-v="1">В архив</button>`
+        : `<button type="button" class="btn danger" data-act="cfg-del" data-kind="${kind}" data-id="${esc(id)}">Удалить</button>`) : ''}
+      <button class="btn primary grow" type="submit">${isNew ? 'Добавить' : 'Сохранить'}</button>
+    </div>
+  </form>`);
+}
+
+const LIST = { cat: 'categories', env: 'envelopes', acc: 'accounts' };
+const num = (v) => {
+  const n = parseAmount(v);
+  return v && String(v).trim() && Number.isFinite(n) ? n : undefined;
+};
+
+async function submitCfg(f) {
+  const kind = f.dataset.kind, id = f.dataset.id;
+  const fd = new FormData(f);
+  const name = (fd.get('name') || '').trim();
+  if (!name) return toast('Введите название', 'err');
+  const taken = new Set([...S.config.categories, ...S.config.envelopes, ...S.config.accounts].map((x) => x.id));
+  const newId = id || slug(name, taken);
+  const patch = { name };
+  const opt = (k, v) => (patch[k] = v === '' || v === undefined || v === null ? undefined : v);
+  let oldEnv = null, keepOld = false, mkEnv = false;
+  if (kind === 'cat') {
+    patch.kind = fd.get('kind');
+    if (patch.kind === 'out') opt('envelope', fd.get('envelope'));
+    else patch.envelope = undefined;
+    oldEnv = S.config.categories.find((c) => c.id === id)?.envelope;
+    keepOld = !!fd.get('keep_old') && oldEnv && oldEnv !== patch.envelope;
+  } else if (kind === 'env') {
+    patch.account = fd.get('account');
+    patch.type = fd.get('type');
+    opt('target', num(fd.get('target')));
+    opt('deadline', fd.get('deadline'));
+    opt('limit', num(fd.get('limit')));
+    if (fd.has('target_months')) opt('target_months', num(fd.get('target_months')));
+    opt('note', (fd.get('note') || '').trim());
+  } else {
+    patch.kind = fd.get('kind');
+    opt('rate', num(fd.get('rate')));
+    opt('accrual', fd.get('accrual'));
+    if (fd.has('default_envelope')) opt('default_envelope', fd.get('default_envelope'));
+    opt('note', (fd.get('note') || '').trim());
+    mkEnv = !id && !!fd.get('mk_env');
+  }
+  busy(async () => {
+    if (keepOld) await stampEnvelope(id, oldEnv);
+    await saveConfig((d) => {
+      const list = d[LIST[kind]];
+      let it = list.find((x) => x.id === newId);
+      if (!it) {
+        it = { id: newId };
+        list.push(it);
+      }
+      for (const [k, v] of Object.entries(patch)) {
+        if (v === undefined) delete it[k];
+        else it[k] = v;
+      }
+      if (mkEnv) {
+        const eid = taken.has(newId) ? slug(name, new Set([...taken, newId])) : newId;
+        d.envelopes.push({ id: eid, name, account: newId, type: 'goal' });
+        it.default_envelope = eid;
+      }
+      return d;
+    }, `${id ? 'изменение' : 'новое'}: ${name}`);
+    closeSheet();
+    toast('Сохранено');
+    rerender();
+  });
+}
+
+// Проставить старый конверт явно во всех прошлых операциях категории.
+async function stampEnvelope(catId, env) {
+  for (const ym of Object.keys(S.months)) {
+    if (!S.months[ym].tx.some((t) => t.category === catId && !t.envelope)) continue;
+    const r = await S.repo.mutateJSON(`data/tx/${ym}.json`, (d) => {
+      for (const t of d.tx) if (t.category === catId && !t.envelope && t.type === 'expense') t.envelope = env;
+      return d;
+    }, `app: закрепить конверт ${env} за прошлыми операциями ${catId}`, { month: ym, tx: [] });
+    S.months[ym] = { sha: r.sha, tx: r.data.tx };
+  }
+}
+
+function cfgAction(act, b) {
+  const kind = b.dataset.kind, id = b.dataset.id;
+  if (act === 'cfg-new') return cfgSheet(kind, null, b.dataset.sub);
+  if (act === 'cfg-edit') return cfgSheet(kind, id);
+  if (act === 'cfg-move') {
+    const dir = +b.dataset.dir;
+    return busy(async () => {
+      await saveConfig((d) => {
+        const list = d[LIST[kind]];
+        const i = list.findIndex((x) => x.id === id);
+        const it = list[i];
+        // ищем соседа той же группы (вид категории / счёт конверта), пропуская архив
+        let j = i + dir;
+        const same = (x) => !x.archived && (kind !== 'cat' || x.kind === it.kind) && (kind !== 'env' || x.account === it.account);
+        while (j >= 0 && j < list.length && !same(list[j])) j += dir;
+        if (j < 0 || j >= list.length) return d;
+        [list[i], list[j]] = [list[j], list[i]];
+        return d;
+      }, `порядок: ${id}`);
+      rerender();
+    });
+  }
+  if (act === 'cfg-arch') {
+    const v = b.dataset.v === '1';
+    if (v && kind !== 'cat') {
+      const R = C.compute(S.config, allTx());
+      const bal = kind === 'acc' ? R.money[id] : R.budget[id];
+      if (Math.abs(bal || 0) >= 0.01) return toast(`Сначала переведите остаток ${fmt(bal)}`, 'err');
+    }
+    return busy(async () => {
+      await saveConfig((d) => {
+        const it = d[LIST[kind]].find((x) => x.id === id);
+        if (v) it.archived = true;
+        else delete it.archived;
+        return d;
+      }, `${v ? 'в архив' : 'из архива'}: ${id}`);
+      closeSheet();
+      rerender();
+    });
+  }
+  if (act === 'cfg-del') {
+    if (!confirmDel(b)) return;
+    return busy(async () => {
+      await saveConfig((d) => {
+        d[LIST[kind]] = d[LIST[kind]].filter((x) => x.id !== id);
+        if (d.opening?.balances) delete d.opening.balances[id];
+        return d;
+      }, `удаление: ${id}`);
+      closeSheet();
+      rerender();
+    });
+  }
 }

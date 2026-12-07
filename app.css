@@ -233,3 +233,14 @@ body.busy .sheet button[type=submit] { opacity: .5; pointer-events: none; }
 }
 .env.solo { grid-template-columns: 1fr; padding-top: 2px; border-top: 0; }
 .amount-calc { min-height: 18px; margin: -8px 0 8px; }
+.back { margin: 0 0 6px; }
+.cfg-link { display: grid; grid-template-columns: 1fr auto 14px; gap: 10px; align-items: center; width: 100%; padding: 11px 2px; border: 0; border-top: 1px solid var(--line); background: none; text-align: left; }
+.cfg-link:first-of-type { border-top: 0; }
+.chev { color: var(--text-2); font-size: 20px; line-height: 1; }
+.cfg-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; border-top: 1px solid var(--line); }
+.cfg-row:first-of-type { border-top: 0; }
+.cfg-row.arch { opacity: .6; }
+.cfg-main { display: flex; flex-direction: column; gap: 1px; padding: 9px 2px; border: 0; background: none; text-align: left; min-width: 0; }
+.mv { display: flex; gap: 4px; }
+.icon-btn.sm { width: 32px; height: 32px; font-size: 15px; border-radius: 10px; background: var(--surface-2); }
+details summary { cursor: pointer; padding: 8px 0 4px; }
