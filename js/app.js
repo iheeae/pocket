@@ -9,7 +9,7 @@ import * as Q from './qr.js';
 import * as B from './mascot.js';
 import { barsHTML, applyWidths, columnsSVG, attachTooltip, lineSVG, attachLineTooltip, barsSVG, legendHTML, calendarHTML } from './charts.js';
 
-const APP_VERSION = '1.15.0';
+const APP_VERSION = '1.15.1';
 const LOCK_AFTER_MS = 5 * 60 * 1000;
 
 // Защита от встраивания в чужие страницы.
@@ -2132,9 +2132,9 @@ function renderLoans() {
     </button>`;
   }).join('') || empty('Кредитов нет.', 'idle')}
   <div class="toolbar"><button class="btn" data-act="loan-new">+ Добавить кредит</button></div>
-  ${projectsCard(tx)}
+  ${loans.some((l) => l.archived) ? `<details class="card"><summary>Архив кредитов</summary>${loans.filter((l) => l.archived).map((l) => `<button class="cfg-link" data-act="loan" data-id="${esc(l.id)}"><span>${esc(l.name)}</span><span class="muted small">${esc(l.bank || '')}</span><span class="chev">›</span></button>`).join('')}</details>` : ''}
   ${peopleCard(tx)}
-  ${loans.some((l) => l.archived) ? `<details class="card"><summary>Архив</summary>${loans.filter((l) => l.archived).map((l) => `<button class="cfg-link" data-act="loan" data-id="${esc(l.id)}"><span>${esc(l.name)}</span><span class="muted small">${esc(l.bank || '')}</span><span class="chev">›</span></button>`).join('')}</details>` : ''}`;
+  ${projectsCard(tx)}`;
 }
 
 // ---------- заказы ----------
