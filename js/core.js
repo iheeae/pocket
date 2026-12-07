@@ -1097,3 +1097,232 @@ export function pendingInterest(config, txs, at = today()) {
   }
   return out;
 }
+
+// ================= Таблицы, календарь, сценарии, аномалии =================
+
+// Оборотно-сальдовая ведомость по счетам: остаток на начало, приход, расход, остаток на конец (в валюте счёта).
+export function turnover(config, txs, from, to) {
+  const before = compute(config, txs, { until: addDays(from, -1) });
+  const after = compute(config, txs, { until: to });
+  const op = config.opening?.date;
+  const inn = {}, out = {};
+  const add = (m, id, v) => { m[id] = round2((m[id] || 0) + v); };
+  for (const t of txs) {
+    if (!inRange(t, from, to) || (op && t.date < op)) continue;
+    if (t.type === 'income') add(inn, t.account, t.amount);
+    else if (t.type === 'expense') add(out, t.account, t.amount);
+    else if (t.type === 'transfer') { add(out, t.account, t.amount); add(inn, t.to, t.to_amount ?? t.amount); }
+    else if (t.type === 'debt') add(t.dir === 'give' ? out : inn, t.account, t.amount);
+    else if (t.type === 'adjust') add(t.delta > 0 ? inn : out, t.account, Math.abs(t.delta));
+  }
+  // если период начинается до старта учёта, на начало — входящие остатки
+  const startBal = (id) => (op && from <= op ? config.opening.balances?.[id] || 0 : before.money[id] || 0);
+  return config.accounts
+    .map((a) => ({ id: a.id, name: a.name, cur: a.currency || baseCur(config), open: round2(startBal(a.id)), in: inn[a.id] || 0, out: out[a.id] || 0, close: round2(after.money[a.id] || 0) }))
+    .filter((r) => !config.accounts.find((a) => a.id === r.id).archived || r.open || r.in || r.out || r.close);
+}
+
+// Сводная таблица: строки — категории/конверты/счета/теги, столбцы — месяцы.
+export function pivot(config, txs, from, to, by = 'category', kind = 'expense') {
+  const months = monthsInRange(from, to);
+  const ix = index(config);
+  const rows = new Map();
+  const keysOf = (t) => (by === 'category' ? [t.category] : by === 'envelope' ? [envelopeForExpense(config, t)] : by === 'account' ? [t.account] : t.tags?.length ? t.tags : ['—']);
+  const nameOf = (k) => (by === 'category' ? ix.cat.get(k)?.name : by === 'envelope' ? ix.env.get(k)?.name : by === 'account' ? ix.acc.get(k)?.name : k === '—' ? 'без тега' : '#' + k) || k || '—';
+  for (const t of txs) {
+    if (t.type !== kind || !inRange(t, from, to)) continue;
+    const mi = months.indexOf(monthOf(t.date));
+    for (const k of keysOf(t)) {
+      if (!rows.has(k)) rows.set(k, { id: k, name: nameOf(k), cells: months.map(() => 0), total: 0 });
+      const r = rows.get(k);
+      r.cells[mi] = round2(r.cells[mi] + t.amount);
+      r.total = round2(r.total + t.amount);
+    }
+  }
+  const list = [...rows.values()].sort((a, b) => b.total - a.total);
+  const colTotals = months.map((_, i) => round2(list.reduce((s, r) => s + r.cells[i], 0)));
+  return { months, rows: list, colTotals, total: round2(colTotals.reduce((s, v) => s + v, 0)) };
+}
+
+// План-факт: конверты с лимитом (текущий период) и категории (месяц против среднего за 3 полных месяца).
+export function planFact(config, txs, at = today()) {
+  const st = envelopeStatus(config, txs, at);
+  const env = config.envelopes
+    .filter((e) => e.limit && !e.archived)
+    .map((e) => {
+      const s = st.env[e.id];
+      return { id: e.id, name: e.name, plan: e.limit, fact: s.spent, left: round2(e.limit - s.spent), pct: e.limit ? s.spent / e.limit : 0 };
+    });
+  const cur = monthOf(at);
+  const start = config.opening?.date || '0000-00-00';
+  const prev = monthsBack(4, at).filter((m) => m < cur && m >= monthOf(start) && (m > monthOf(start) || start.slice(8) === '01'));
+  const dim = new Date(Date.UTC(+at.slice(0, 4), +at.slice(5, 7), 0)).getUTCDate();
+  const frac = +at.slice(8, 10) / dim;
+  const cats = [];
+  if (prev.length) {
+    for (const c of config.categories.filter((x) => x.kind === 'out')) {
+      const avg = byMonth(txs, prev, (t) => t.type === 'expense' && t.category === c.id && !t.prepay).reduce((s, x) => s + x.value, 0) / prev.length;
+      const fact = byMonth(txs, [cur], (t) => t.type === 'expense' && t.category === c.id && !t.prepay)[0].value;
+      if (!avg && !fact) continue;
+      cats.push({ id: c.id, name: c.name, plan: round2(avg), fact, projected: round2(frac > 0 ? fact / frac : fact), pct: avg ? fact / avg : null });
+    }
+    cats.sort((a, b) => b.projected - b.plan - (a.projected - a.plan));
+  }
+  return { periodStart: st.periodStart, periodEnd: st.periodEnd, env, cats, months: prev.length, frac };
+}
+
+// Ожидаемые доходы: дни месяца, когда обычно приходят крупные доходы (по последним 120 дням).
+export function expectedIncome(config, txs, at = today()) {
+  const min = config.period_income_min || 20000;
+  const inc = txs.filter((t) => t.type === 'income' && t.amount >= min && t.date > addDays(at, -120) && t.date <= at);
+  const groups = [];
+  for (const t of sortTx(inc)) {
+    const d = +t.date.slice(8);
+    const g = groups.find((x) => Math.abs(x.day - d) <= 3);
+    if (g) { g.days.push(d); g.amounts.push(t.amount); g.day = Math.round(g.days.reduce((s, v) => s + v, 0) / g.days.length); }
+    else groups.push({ day: d, days: [d], amounts: [t.amount] });
+  }
+  return groups.filter((g) => g.days.length >= 2).map((g) => ({ day: g.day, amount: round2(g.amounts.reduce((s, v) => s + v, 0) / g.amounts.length), seen: g.days.length }));
+}
+
+// События календаря за [from, to]: траты/доходы по дням (прошлое) и ожидаемое (будущее).
+export function calendarEvents(config, txs, from, to, at = today(), plans = []) {
+  const days = new Map();
+  const day = (d) => {
+    if (!days.has(d)) days.set(d, { date: d, spent: 0, income: 0, events: [] });
+    return days.get(d);
+  };
+  for (const t of txs) {
+    if (!inRange(t, from, to)) continue;
+    if (t.type === 'expense') day(t.date).spent = round2(day(t.date).spent + t.amount);
+    if (t.type === 'income') day(t.date).income = round2(day(t.date).income + t.amount);
+  }
+  const dateIn = (ym, d) => {
+    const dim = new Date(Date.UTC(+ym.slice(0, 4), +ym.slice(5, 7), 0)).getUTCDate();
+    return `${ym}-${String(Math.min(d, dim)).padStart(2, '0')}`;
+  };
+  const months = monthsInRange(from, to);
+  for (const r of config.recurring || []) {
+    if (r.archived) continue;
+    for (const ym of months) {
+      const d = dateIn(ym, r.day);
+      if (d < from || d > to || d < at) continue;
+      day(d).events.push({ kind: 'pay', name: r.name, amount: r.amount });
+    }
+  }
+  for (const l of (config.loans || []).filter((x) => !x.archived)) {
+    for (const row of loanCalc(config, l, txs).rows) {
+      if (row.date < from || row.date > to || row.date < at || row.kind === 'fact') continue;
+      day(row.date).events.push({ kind: 'loan', name: l.name, amount: row.payment });
+    }
+  }
+  for (const g of expectedIncome(config, txs, at)) {
+    for (const ym of months) {
+      const d = dateIn(ym, g.day);
+      if (d < from || d > to || d <= at) continue;
+      day(d).events.push({ kind: 'income', name: 'Доход (обычно)', amount: g.amount });
+    }
+  }
+  for (const a of config.accounts) {
+    if (a.archived || !a.accrual || a.payout !== 'monthly' || !a.payout_day) continue;
+    for (const ym of months) {
+      const d = dateIn(ym, a.payout_day);
+      if (d < from || d > to || d < at) continue;
+      day(d).events.push({ kind: 'interest', name: `Проценты: ${a.name}`, amount: null });
+    }
+  }
+  for (const p of plans) if (p.date >= from && p.date <= to) day(p.date).events.push({ kind: 'plan', name: p.title || 'План распределения', amount: p.income || null });
+  return [...days.values()].sort((a, b) => (a.date < b.date ? -1 : 1));
+}
+
+// «Что если»: прогноз денег на n месяцев при изменённых доходах, расходах, разовых суммах, доплатах по кредиту и новой цели.
+// opts: { incomeDelta, expenseDelta, oneTime: [{date, amount}] (+ приход, − расход), loanId, loanExtra, goal: {amount, date} }
+export function whatIf(config, txs, opts = {}, n = 12, at = today()) {
+  const f = forecast(config, txs, n, at);
+  const loans = (config.loans || []).filter((l) => !l.archived);
+  const loanInfo = loans.map((l) => {
+    const base = loanCalc(config, l, txs);
+    const alt = opts.loanId === l.id && opts.loanExtra ? loanCalc(config, l, txs, { extraMonthly: opts.loanExtra }) : base;
+    return { id: l.id, name: l.name, payment: base.payment, basePayoff: base.payoff, payoff: alt.payoff, saved: round2(base.interestFuture - alt.interestFuture), monthsSaved: Math.max(0, monthsBetween(alt.payoff, base.payoff)) };
+  });
+  const run = (scen) => {
+    let bal = compute(config, txs).total;
+    const rows = [];
+    for (let k = 0; k < f.rows.length; k++) {
+      const r = f.rows[k];
+      const frac = r.income && f.income ? r.income / f.income : k === 0 ? r.expense / (f.expense || 1) : 1;
+      let delta = r.income - r.expense;
+      // кредит закрылся — платёж больше не уходит
+      for (const L of loanInfo) {
+        const payoff = scen && opts.loanId === L.id ? L.payoff : L.basePayoff;
+        if (r.month > payoff.slice(0, 7)) delta += L.payment * frac;
+        if (scen && opts.loanId === L.id && opts.loanExtra && r.month <= L.payoff.slice(0, 7)) delta -= opts.loanExtra * frac;
+      }
+      if (scen) {
+        delta += ((opts.incomeDelta || 0) - (opts.expenseDelta || 0)) * frac;
+        for (const o of opts.oneTime || []) if (o.amount && monthOf(o.date) === r.month) delta += o.amount;
+        if (opts.goal?.amount && opts.goal.date) {
+          const months = Math.max(1, monthsBetween(at, opts.goal.date));
+          if (r.month <= monthOf(opts.goal.date)) delta -= (opts.goal.amount / months) * frac;
+        }
+      }
+      bal += delta;
+      rows.push({ month: r.month, balance: round2(bal), delta: round2(delta) });
+    }
+    return rows;
+  };
+  const base = run(false), scen = run(true);
+  const monthlyExp = f.expense + (opts.expenseDelta || 0);
+  const goal = opts.goal?.amount && opts.goal.date ? { perMonth: round2(opts.goal.amount / Math.max(1, monthsBetween(at, opts.goal.date))), minBalance: Math.min(...scen.map((r) => r.balance)) } : null;
+  return {
+    base, scen, basis: f.basis, income: f.income, expense: f.expense,
+    loan: loanInfo.find((x) => x.id === opts.loanId) || null,
+    cushion: monthlyExp > 0 ? round2(scen[scen.length - 1].balance / monthlyExp) : null,
+    lowest: scen.reduce((m, r) => (r.balance < m.balance ? r : m), scen[0]),
+    goal,
+  };
+}
+
+// Подсказки: то, что выбивается из обычного.
+export function anomalies(config, txs, at = today()) {
+  const out = [];
+  const ix = index(config);
+  const cur = monthOf(at);
+  const dim = new Date(Date.UTC(+at.slice(0, 4), +at.slice(5, 7), 0)).getUTCDate();
+  const dayN = +at.slice(8, 10);
+  const start = config.opening?.date || '0000-00-00';
+  const prev = monthsBack(4, at).filter((m) => m < cur && m >= monthOf(start) && (m > monthOf(start) || start.slice(8) === '01'));
+  const exp = txs.filter((t) => t.type === 'expense' && !t.prepay);
+  // 1. категория растёт быстрее обычного
+  if (prev.length && dayN >= 7) {
+    for (const c of config.categories.filter((x) => x.kind === 'out' && !x.loan)) {
+      const avg = byMonth(exp, prev, (t) => t.category === c.id).reduce((s, x) => s + x.value, 0) / prev.length;
+      const fact = byMonth(exp, [cur], (t) => t.category === c.id)[0].value;
+      const proj = (fact / dayN) * dim;
+      if (avg > 0 && proj > avg * 1.5 && proj - avg > 1500) out.push({ id: `grow|${cur}|${c.id}`, kind: 'grow', cat: c.id, title: `${c.name}: темп выше обычного`, text: `при таком темпе за месяц выйдет ≈ ${fmtMoney(proj)}, обычно ${fmtMoney(avg)}`, value: proj - avg });
+    }
+  }
+  // 2. необычно крупная трата (за 14 дней) относительно истории категории
+  for (const t of exp.filter((x) => x.date > addDays(at, -14) && x.date <= at && x.amount >= 1000)) {
+    const hist = exp.filter((x) => x.category === t.category && x.id !== t.id && x.date > addDays(at, -180)).map((x) => x.amount).sort((a, b) => a - b);
+    if (hist.length < 5) continue;
+    const med = hist[Math.floor(hist.length / 2)];
+    if (t.amount > med * 3) out.push({ id: `big|${t.id}`, kind: 'big', tx: t.id, title: `Крупная трата: ${ix.cat.get(t.category)?.name || ''}`, text: `${fmtMoney(t.amount)} ${fmtDate(t.date)}${t.note ? ` · ${t.note}` : ''}, обычно около ${fmtMoney(med)}`, value: t.amount - med });
+  }
+  // 3. похоже на новый регулярный платёж
+  for (const r of detectRecurring(config, txs)) if (r.months >= 2) out.push({ id: `rec|${r.category}|${normPlace(r.match)}`, kind: 'rec', title: `Похоже на регулярный платёж: ${r.name}`, text: `${fmtMoney(r.amount)} около ${r.day}-го, ${r.months} мес. подряд`, value: r.amount });
+  // 4. регулярный платёж изменился в цене
+  for (const r of config.recurring || []) {
+    if (r.archived || !r.match) continue;
+    const last = sortTx(exp.filter((t) => t.category === r.category && normPlace(t.note).includes(normPlace(r.match)))).pop();
+    if (last && last.date > addDays(at, -45) && Math.abs(last.amount - r.amount) > Math.max(10, r.amount * 0.05)) out.push({ id: `price|${r.id}|${last.id}`, kind: 'price', title: `${r.name}: ${last.amount > r.amount ? 'подорожало' : 'подешевело'}`, text: `${fmtMoney(r.amount)} → ${fmtMoney(last.amount)}`, value: Math.abs(last.amount - r.amount) });
+  }
+  // 5. возможный дубль
+  const seen = new Map();
+  for (const t of txs.filter((x) => (x.type === 'expense' || x.type === 'income') && x.date > addDays(at, -30))) {
+    const k = `${t.date}|${t.type}|${t.amount}|${t.account}|${t.category}`;
+    if (seen.has(k)) out.push({ id: `dup|${seen.get(k)}|${t.id}`, kind: 'dup', tx: t.id, title: 'Возможный дубль', text: `${fmtDate(t.date)} · ${ix.cat.get(t.category)?.name || ''} · ${fmtMoney(t.amount)} — две одинаковые записи`, value: t.amount });
+    else seen.set(k, t.id);
+  }
+  return out.sort((a, b) => b.value - a.value);
+}

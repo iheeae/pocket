@@ -5,7 +5,7 @@ import { $, $$, esc, toast, download, parseAmount, openSheet, closeSheet } from 
 import { makeXlsx } from './xlsx.js';
 import { barsHTML, applyWidths, columnsSVG, attachTooltip, lineSVG, attachLineTooltip, barsSVG, legendHTML, calendarHTML } from './charts.js';
 
-const APP_VERSION = '1.8.0';
+const APP_VERSION = '1.9.0';
 const LOCK_AFTER_MS = 5 * 60 * 1000;
 
 // Защита от встраивания в чужие страницы.
@@ -382,6 +382,7 @@ function renderHome() {
   </section>
 
   ${qs.length ? `<button class="card alert" data-act="nav" data-view="q"><span class="badge warn">?</span> Есть вопросы по операциям: <b>${qs.length}</b></button>` : ''}
+  ${anomalyCard(3)}
 
   ${R.settle.length ? `<section class="card">
     <h3>Перевести между счетами ${H('Трата прошла с одного счёта, а её конверт — на другом. Перевод выровняет деньги и конверты.')}</h3>
@@ -902,6 +903,37 @@ function onClick(e) {
   if (act.startsWith('cfg-')) return cfgAction(act, b);
   if (act === 'loan' || act.startsWith('loan-')) return loanAction(act, b);
   if (act === 'debt-open') return debtSheet(b.dataset.id);
+  if (act === 'reptab') { S.repTab = b.dataset.k; return go('rep'); }
+  if (act === 'pv-by') { S.pvBy = b.dataset.k; return rerender(); }
+  if (act === 'pv-kind') { S.pvKind = b.dataset.k; return rerender(); }
+  if (act === 'cal-m') { S.calMonth = b.dataset.k; return rerender(); }
+  if (act === 'cal-day') return calDaySheet(b.dataset.d);
+  if (act === 'go-cal') { S.repTab = 'cal'; return go('rep'); }
+  if (act === 'cal-add') { closeSheet(); return txSheet(null, { date: b.dataset.d }); }
+  if (act === 'anom-x') {
+    const d = dismissed();
+    d.add(b.dataset.id);
+    localStorage.setItem('pocket.dismiss', JSON.stringify([...d].slice(-300)));
+    return rerender();
+  }
+  if (act === 'anom-all') { S.repTab = 'charts'; return go('rep'); }
+  if (act === 'anom') {
+    const k = b.dataset.kind;
+    if ((k === 'big' || k === 'dup') && b.dataset.tx) { const t = findTx(b.dataset.tx); if (t) return txSheet(t); }
+    if (k === 'grow' && b.dataset.cat) { S.catId = b.dataset.cat; return go('cat'); }
+    if (k === 'rec' || k === 'price') return go('cfg-rec');
+    return;
+  }
+  if (act === 'rep-save') return repSaveSheet();
+  if (act === 'rep-load') return repLoad(b.dataset.id);
+  if (act === 'rep-del') {
+    if (!confirmDel(b)) return;
+    return busy(async () => {
+      await saveConfig((d) => ({ ...d, saved_reports: (d.saved_reports || []).filter((r) => r.id !== b.dataset.id) }), 'отчёт удалён');
+      closeSheet();
+      rerender();
+    });
+  }
   if (act === 'log-open') return logSheet(b.dataset.sha);
   if (act === 'log-more') return mountLog(true);
   if (act === 'log-revert') return logRevert(b);
@@ -1145,6 +1177,18 @@ async function onSubmit(e) {
 
   if (kind === 'paste') return pasteSubmit(f, fd);
   if (kind === 'sched') return schedSubmit(f, fd);
+  if (kind === 'rep-save') {
+    const name = (fd.get('name') || '').trim();
+    if (!name) return;
+    const [from, to] = rangeOf(S.range);
+    const r = { id: 'r' + Math.random().toString(36).slice(2, 8), name, tab: S.repTab || 'charts', range: S.range, ...(S.range === 'custom' ? { from, to } : {}), env: S.repEnv || undefined, acc: S.repAcc || undefined, prepay: S.withPrepay || undefined, pv_by: S.repTab === 'tables' ? S.pvBy : undefined, pv_kind: S.repTab === 'tables' ? S.pvKind : undefined };
+    return busy(async () => {
+      await saveConfig((d) => ({ ...d, saved_reports: [...(d.saved_reports || []), r] }), `отчёт «${name}»`);
+      closeSheet();
+      toast('Вид отчёта сохранён');
+      rerender();
+    });
+  }
   if (kind === 'debt') {
     const id = f.dataset.id;
     const start = parseAmount(fd.get('start') || '0');
@@ -2010,7 +2054,29 @@ function dlt(cur, prev, upIsGood = false) {
 const WD = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'];
 const ymLabel = (ym) => `${M_SHORT[+ym.slice(5, 7) - 1]}${ym.slice(0, 4) !== C.today().slice(0, 4) ? ' ' + ym.slice(2, 4) : ''}`;
 
+const REP_TABS = [['charts', 'Графики'], ['tables', 'Таблицы'], ['cal', 'Календарь'], ['whatif', 'Что если']];
+
+function repHead() {
+  const saved = S.config.saved_reports || [];
+  return `<div class="seg reptabs no-print">${REP_TABS.map(([k, n]) => `<button type="button" class="${(S.repTab || 'charts') === k ? 'on' : ''}" data-act="reptab" data-k="${k}">${n}</button>`).join('')}</div>
+  ${saved.length || S.repTab !== 'cal' && S.repTab !== 'whatif' ? `<div class="chips saved no-print">${saved.map((r) => `<button class="chip" data-act="rep-load" data-id="${esc(r.id)}">★ ${esc(r.name)}</button>`).join('')}${S.repTab !== 'cal' && S.repTab !== 'whatif' ? '<button class="chip ghost" data-act="rep-save">☆ Сохранить вид</button>' : ''}</div>` : ''}`;
+}
+
 function renderReports() {
+  const tab = S.repTab || 'charts';
+  if (tab === 'tables') return repHead() + renderTables();
+  if (tab === 'cal') return repHead() + renderCalendar();
+  if (tab === 'whatif') return repHead() + renderWhatIf();
+  return repHead() + renderCharts();
+}
+
+function rangeBar(from, to) {
+  const ranges = [['period', 'Период'], ['week', '7 дней'], ['month', 'Месяц'], ['prev', 'Прошлый месяц'], ['3m', '3 месяца'], ['6m', 'Полгода'], ['year', 'Год'], ['all', 'Всё время'], ['custom', 'Свои даты']];
+  return `<div class="chips">${ranges.map(([k, n]) => `<button class="chip ${S.range === k ? 'on' : ''}" data-act="range" data-k="${k}">${n}</button>`).join('')}</div>
+  ${S.range === 'custom' ? `<form class="row2 dates" data-form="range"><label>С<input type="date" name="from" value="${from}"></label><label>По<input type="date" name="to" value="${to}"></label></form>` : ''}`;
+}
+
+function renderCharts() {
   const [from, to] = rangeOf(S.range);
   const [pf, pt] = C.prevRange(from, to);
   const tx = anTx();
@@ -2044,6 +2110,7 @@ function renderReports() {
   </div>
   <p class="muted small rng">${fmtS(from)} — ${fmtS(to)} · ${days} дн. ${H(ok ? `Сравнение с периодом ${C.fmtDate(pf)} — ${C.fmtDate(pt)}` : 'Сравнения нет: учёт начат позже прошлого периода')}</p>
   <div class="print-only"><h2>Отчёт: ${C.fmtDate(from)} — ${C.fmtDate(to)}</h2></div>
+  ${anomalyCard(0)}
   <div class="tiles">
     <div class="tile"><span>Пришло</span><b>${fmt(t.income)}</b>${dlt(t.income, tp.income, true)}</div>
     <div class="tile"><span>Потрачено</span><b>${fmt(t.expense)}</b>${dlt(t.expense, tp.expense)}</div>
@@ -2111,6 +2178,8 @@ function watchResize(draws) {
 }
 
 function mountReports() {
+  if (S.repTab === 'whatif') return mountWhatIf();
+  if (S.repTab && S.repTab !== 'charts') return;
   const [from, to] = rangeOf(S.range);
   const tx = anTx();
   const draws = [];
@@ -2136,7 +2205,7 @@ function mountReports() {
   });
 
   const nwFrom = C.daysBetween(from, to).length < 14 ? C.addDays(to, -90) : from;
-  const nwSeries = [{ name: 'деньги', cls: 's1', points: C.netWorthSeries(S.config, allTx(), nwFrom, to).map((d) => ({ x: d.date, y: d.value })) }];
+  const nwSeries = [{ name: 'деньги', cls: 's1', points: C.netWorthSeries(S.config, C.toBase(S.config, allTx(), S.rates), nwFrom, to).map((d) => ({ x: d.date, y: d.value })) }];
   mountChart($('#rep-nw'), (w) => lineSVG(nwSeries, w), draws);
   attachLineTooltip($('#rep-nw'), nwSeries, fmt, (d) => C.fmtDate(d, { weekday: true }));
 
@@ -2233,7 +2302,7 @@ function statusLine(e, st) {
 function upcomingCard() {
   const list = C.upcoming(S.config, allTx(), 14);
   if (!list.length) return '';
-  return `<section class="card"><h3>Ближайшие платежи</h3>
+  return `<section class="card"><div class="h3row"><h3>Ближайшие платежи</h3><button class="btn link" data-act="go-cal">Календарь</button></div>
     ${list.map((u) => `<div class="upc ${u.overdue ? 'od' : ''}">
       <span class="upc-d">${C.fmtDate(u.date)}</span><span class="upc-n">${esc(u.name)}${u.overdue ? ' <span class="badge warn">просрочен?</span>' : ''}</span><b>${fmt(u.amount)}</b>
       ${u.paid ? '<span class="muted small">оплачено</span>' : `<button class="btn small" data-act="upc-pay" data-kind="${u.kind}" data-id="${esc(u.id)}" data-date="${u.date}">Оплачено</button>`}
@@ -2820,6 +2889,210 @@ async function initRepo(fd) {
     }
   }
   await S.repo.putJSON('data/config.json', tpl, undefined, 'init: стартовая структура');
+}
+
+// ---------- сохранённые отчёты ----------
+function repSaveSheet() {
+  const saved = S.config.saved_reports || [];
+  openSheet(`<form data-form="rep-save" class="cfgform" autocomplete="off">
+    <div class="sheet-h"><b>Сохранить вид отчёта ${H('Запоминаются вкладка, период, фильтры по конверту и счёту, досрочки и разрез сводной. Хранится в настройках — виден на всех устройствах.')}</b><button type="button" class="btn link" data-act="sheet-close">Закрыть</button></div>
+    <label>Название<input name="name" maxlength="40" required placeholder="Еда за полгода" autofocus></label>
+    <div class="sheet-actions"><button class="btn primary grow" type="submit">Сохранить</button></div>
+    ${saved.length ? `<h3>Сохранённые</h3>${saved.map((r) => `<div class="cfg-link"><span>${esc(r.name)}</span><button type="button" class="btn danger small" data-act="rep-del" data-id="${esc(r.id)}">Удалить</button></div>`).join('')}` : ''}
+  </form>`);
+}
+
+function repLoad(id) {
+  const r = (S.config.saved_reports || []).find((x) => x.id === id);
+  if (!r) return;
+  S.repTab = r.tab || 'charts';
+  S.range = r.range || 'period';
+  if (r.range === 'custom') S.custom = { from: r.from, to: r.to };
+  S.repEnv = r.env || '';
+  S.repAcc = r.acc || '';
+  S.withPrepay = !!r.prepay;
+  if (r.pv_by) S.pvBy = r.pv_by;
+  if (r.pv_kind) S.pvKind = r.pv_kind;
+  go('rep');
+}
+
+// ================= Таблицы =================
+function renderTables() {
+  const [from, to] = rangeOf(S.range);
+  const tx = anTx();
+  const raw = allTx();
+  const osv = C.turnover(S.config, raw, from, to);
+  const by = S.pvBy || 'category', kind = S.pvKind || 'expense';
+  const pv = C.pivot(S.config, tx, from, to, by, kind);
+  const pf = C.planFact(S.config, tx);
+  const mLbl = (m) => `${M_SHORT[+m.slice(5) - 1]}${pv.months.length > 12 || m.slice(0, 4) !== C.today().slice(0, 4) ? ' ' + m.slice(2, 4) : ''}`;
+  const pct = (v) => (v == null ? '—' : `${Math.round(v * 100)}%`);
+  return `${rangeBar(from, to)}
+  <p class="muted small rng">${fmtS(from)} ${from.slice(0, 4)} — ${fmtS(to)} ${to.slice(0, 4)}</p>
+  <section class="card"><h3>Оборотка по счетам ${H('Остаток на начало периода, сколько пришло и ушло (включая переводы между счетами), остаток на конец. В валюте счёта.')}</h3>
+    <div class="tbl-wrap"><table class="tbl num"><thead><tr><th>Счёт</th><th>Начало</th><th>Приход</th><th>Расход</th><th>Конец</th></tr></thead><tbody>
+    ${osv.map((r) => `<tr><td>${esc(r.name)}</td><td>${fmtA(r.open, r.id)}</td><td class="pos">${r.in ? fmtA(r.in, r.id) : '—'}</td><td class="neg">${r.out ? fmtA(r.out, r.id) : '—'}</td><td><b>${fmtA(r.close, r.id)}</b></td></tr>`).join('')}
+    </tbody>${C.isMulti(S.config) ? '' : `<tfoot><tr><td>Итого</td><td>${fmt(osv.reduce((s, r) => s + r.open, 0))}</td><td>${fmt(osv.reduce((s, r) => s + r.in, 0))}</td><td>${fmt(osv.reduce((s, r) => s + r.out, 0))}</td><td><b>${fmt(osv.reduce((s, r) => s + r.close, 0))}</b></td></tr></tfoot>`}</table></div>
+  </section>
+  <section class="card"><h3>Сводная ${H('Суммы по месяцам. Строки — что выбрано ниже. Тап по строке категории — подробности.')}</h3>
+    <div class="chips">${[['category', 'Категории'], ['envelope', 'Конверты'], ['account', 'Счета'], ['tag', 'Теги']].map(([k, n]) => `<button class="chip ${by === k ? 'on' : ''}" data-act="pv-by" data-k="${k}">${n}</button>`).join('')}
+      <span class="chip-sep"></span>${[['expense', 'Расходы'], ['income', 'Доходы']].map(([k, n]) => `<button class="chip ${kind === k ? 'on' : ''}" data-act="pv-kind" data-k="${k}">${n}</button>`).join('')}</div>
+    ${pv.rows.length ? `<div class="tbl-wrap"><table class="tbl num pivot"><thead><tr><th></th>${pv.months.map((m) => `<th>${mLbl(m)}</th>`).join('')}${pv.months.length > 1 ? '<th>Итого</th>' : ''}</tr></thead><tbody>
+    ${pv.rows.map((r) => `<tr ${by === 'category' ? `data-act="cat" data-id="${esc(r.id)}" class="tap"` : ''}><td>${esc(r.name)}</td>${r.cells.map((v) => `<td>${v ? fmt(v) : '<span class="muted">—</span>'}</td>`).join('')}${pv.months.length > 1 ? `<td><b>${fmt(r.total)}</b></td>` : ''}</tr>`).join('')}
+    </tbody><tfoot><tr><td>Итого</td>${pv.colTotals.map((v) => `<td>${fmt(v)}</td>`).join('')}${pv.months.length > 1 ? `<td><b>${fmt(pv.total)}</b></td>` : ''}</tr></tfoot></table></div>` : '<p class="muted small">Нет данных за период.</p>'}
+  </section>
+  <section class="card"><h3>План-факт: конверты ${H(`Лимит конверта на текущий период (${C.fmtDate(pf.periodStart)} — ${C.fmtDate(pf.periodEnd)}) и сколько уже потрачено.`)}</h3>
+    ${pf.env.length ? `<div class="tbl-wrap"><table class="tbl num"><thead><tr><th>Конверт</th><th>План</th><th>Факт</th><th>Осталось</th><th>%</th></tr></thead><tbody>
+    ${pf.env.map((r) => `<tr><td>${esc(r.name)}</td><td>${fmt(r.plan)}</td><td>${fmt(r.fact)}</td><td class="${r.left < 0 ? 'neg' : ''}">${fmt(r.left)}</td><td class="${r.pct > 1 ? 'neg' : r.pct > 0.85 ? 'warn-t' : ''}">${pct(r.pct)}</td></tr>`).join('')}
+    </tbody></table></div>` : '<p class="muted small">У конвертов нет лимитов. Лимит задаётся в настройках конверта.</p>'}
+  </section>
+  <section class="card"><h3>План-факт: категории ${H('«Обычно» — среднее за полные прошлые месяцы (до 3). «Прогноз» — сколько выйдет к концу месяца при текущем темпе.')}</h3>
+    ${pf.cats.length ? `<div class="tbl-wrap"><table class="tbl num"><thead><tr><th>Категория</th><th>Обычно</th><th>Сейчас</th><th>Прогноз</th><th>%</th></tr></thead><tbody>
+    ${pf.cats.map((r) => `<tr data-act="cat" data-id="${esc(r.id)}" class="tap"><td>${esc(r.name)}</td><td>${fmt(r.plan)}</td><td>${fmt(r.fact)}</td><td class="${r.plan && r.projected > r.plan * 1.15 ? 'neg' : ''}">${fmt(r.projected)}</td><td>${pct(r.pct)}</td></tr>`).join('')}
+    </tbody></table></div>` : '<p class="muted small">Появится после первого полного месяца учёта.</p>'}
+  </section>`;
+}
+
+// ================= Календарь =================
+const WD_SHORT = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'];
+function renderCalendar() {
+  const ym = S.calMonth || C.today().slice(0, 7);
+  const from = `${ym}-01`;
+  const dim = new Date(Date.UTC(+ym.slice(0, 4), +ym.slice(5, 7), 0)).getUTCDate();
+  const to = `${ym}-${String(dim).padStart(2, '0')}`;
+  const plans = Object.values(S.plans || {}).map((p) => p.data);
+  const ev = new Map(C.calendarEvents(S.config, C.toBase(S.config, allTx(), S.rates), from, to, C.today(), plans).map((d) => [d.date, d]));
+  const lead = (new Date(from + 'T00:00:00Z').getUTCDay() + 6) % 7;
+  const td = C.today();
+  const cells = [...Array(lead).fill('<span class="cday empty"></span>')];
+  let planned = 0, plannedIn = 0;
+  for (let i = 1; i <= dim; i++) {
+    const d = `${ym}-${String(i).padStart(2, '0')}`;
+    const e = ev.get(d);
+    const kinds = [...new Set((e?.events || []).map((x) => x.kind))];
+    for (const x of e?.events || []) {
+      if (x.kind === 'income') plannedIn += x.amount || 0;
+      else if (x.amount && x.kind !== 'plan') planned += x.amount;
+    }
+    cells.push(`<button class="cday ${d === td ? 'today' : ''} ${d < td ? 'past' : ''}" data-act="cal-day" data-d="${d}">
+      <span class="cd-n">${i}</span>
+      ${e?.spent ? `<span class="cd-s">${shortMoney(e.spent)}</span>` : ''}
+      ${e?.income ? `<span class="cd-i">+${shortMoney(e.income)}</span>` : ''}
+      ${kinds.length ? `<span class="cd-dots">${kinds.map((k) => `<i class="k-${k}"></i>`).join('')}</span>` : ''}
+    </button>`);
+  }
+  const prevM = C.addDays(from, -1).slice(0, 7), nextM = C.addDays(to, 1).slice(0, 7);
+  return `<section class="card calm">
+    <div class="cal-h"><button class="icon-btn" data-act="cal-m" data-k="${prevM}" aria-label="Предыдущий месяц">‹</button><b>${M_NOM[+ym.slice(5) - 1]} ${ym.slice(0, 4)}</b><button class="icon-btn" data-act="cal-m" data-k="${nextM}" aria-label="Следующий месяц">›</button></div>
+    <div class="cgrid">${WD_SHORT.map((w) => `<span class="cwd">${w}</span>`).join('')}${cells.join('')}</div>
+    <div class="cal-legend muted small"><span><i class="k-pay"></i>платёж</span><span><i class="k-loan"></i>кредит</span><span><i class="k-income"></i>доход</span><span><i class="k-interest"></i>проценты</span><span><i class="k-plan"></i>план</span></div>
+  </section>
+  ${planned || plannedIn ? `<div class="tiles two"><div class="tile"><span>Впереди платежей</span><b class="neg">${fmt(planned)}</b></div><div class="tile"><span>Ожидается дохода</span><b class="pos">${fmt(plannedIn)}</b><small class="muted">по прошлым месяцам</small></div></div>` : ''}`;
+}
+const M_NOM = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
+const shortMoney = (v) => (v >= 10000 ? `${Math.round(v / 1000)}к` : v >= 1000 ? `${(v / 1000).toFixed(1).replace('.', ',')}к` : `${Math.round(v)}`);
+
+function calDaySheet(d) {
+  const plans = Object.values(S.plans || {}).map((p) => p.data);
+  const e = C.calendarEvents(S.config, C.toBase(S.config, allTx(), S.rates), d, d, C.today(), plans)[0];
+  const tx = C.sortTx(allTx().filter((t) => t.date === d)).reverse();
+  const KN = { pay: 'Платёж', loan: 'Кредит', income: 'Ожидается', interest: 'Проценты', plan: 'План' };
+  openSheet(`<div class="cfgform">
+    <div class="sheet-h"><b>${C.fmtDate(d, { weekday: true })}</b><button type="button" class="btn link" data-act="sheet-close">Закрыть</button></div>
+    ${e?.events?.length ? `<ul class="changes">${e.events.map((x) => `<li><span class="muted">${KN[x.kind]}</span> · ${esc(x.name)}${x.amount ? ` · <b>${fmt(x.amount)}</b>` : ''}</li>`).join('')}</ul>` : ''}
+    ${tx.length ? `<div class="list">${tx.map((t) => txRow(t)).join('')}</div>` : '<p class="muted small">Операций нет.</p>'}
+    <div class="sheet-actions"><button class="btn primary grow" data-act="cal-add" data-d="${d}">Добавить операцию на этот день</button></div>
+  </div>`);
+}
+
+// ================= Что если =================
+function renderWhatIf() {
+  const w = S.wi || (S.wi = { inc: '', exp: '', otDate: C.addDays(C.today(), 30), otAmt: '', loan: (S.config.loans || []).find((l) => !l.archived)?.id || '', loanExtra: '', goalAmt: '', goalDate: C.addDays(C.today(), 365), months: 12 });
+  const loans = (S.config.loans || []).filter((l) => !l.archived);
+  return `<section class="card"><h3>Сценарий ${H('Прогноз денег на всех счетах по средним доходам и расходам. Меняйте цифры — график пересчитывается сразу. Ничего не записывается.')}</h3>
+    <form id="wiform" class="calc" autocomplete="off">
+      <div class="row2">
+        <label>Доход в месяц, ± ₽<input name="inc" inputmode="decimal" value="${esc(w.inc)}" placeholder="+10000"></label>
+        <label>Расходы в месяц, ± ₽<input name="exp" inputmode="decimal" value="${esc(w.exp)}" placeholder="−3000"></label>
+      </div>
+      <div class="row2">
+        <label>Разово, ± ₽<input name="otAmt" inputmode="decimal" value="${esc(w.otAmt)}" placeholder="−40000"></label>
+        <label>Когда<input type="date" name="otDate" value="${esc(w.otDate)}"></label>
+      </div>
+      ${loans.length ? `<div class="row2">
+        <label>Кредит<select name="loan">${loans.map((l) => `<option value="${l.id}" ${w.loan === l.id ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label>
+        <label>Доплата в месяц, ₽<input name="loanExtra" inputmode="decimal" value="${esc(w.loanExtra)}" placeholder="5000"></label>
+      </div>` : ''}
+      <div class="row2">
+        <label>Цель, ₽<input name="goalAmt" inputmode="decimal" value="${esc(w.goalAmt)}" placeholder="150000"></label>
+        <label>К дате<input type="date" name="goalDate" value="${esc(w.goalDate)}"></label>
+      </div>
+      <label>Горизонт<select name="months">${[6, 12, 24, 36].map((n) => `<option value="${n}" ${+w.months === n ? 'selected' : ''}>${n} мес.</option>`).join('')}</select></label>
+    </form>
+  </section>
+  <section class="card"><h3>Деньги на счетах</h3>${legendHTML([['s1', 'как сейчас'], ['s2', 'сценарий']])}<div class="colbox" id="wi-line"></div></section>
+  <div id="wi-res"></div>`;
+}
+
+function readWhatIf() {
+  const f = $('#wiform');
+  if (!f) return null;
+  const fd = new FormData(f);
+  const w = S.wi;
+  for (const k of ['inc', 'exp', 'otDate', 'otAmt', 'loan', 'loanExtra', 'goalAmt', 'goalDate', 'months']) if (fd.has(k)) w[k] = fd.get(k);
+  const n = (v) => {
+    const x = parseAmount(String(v || '').replace('−', '-'));
+    return Number.isFinite(x) ? x : 0;
+  };
+  return { incomeDelta: n(w.inc), expenseDelta: n(w.exp), oneTime: n(w.otAmt) ? [{ date: w.otDate, amount: n(w.otAmt) }] : [], loanId: w.loan, loanExtra: Math.max(0, n(w.loanExtra)), goal: n(w.goalAmt) > 0 ? { amount: n(w.goalAmt), date: w.goalDate } : null, months: +w.months || 12 };
+}
+
+function mountWhatIf() {
+  const draw = () => {
+    const o = readWhatIf();
+    if (!o) return;
+    const r = C.whatIf(S.config, C.toBase(S.config, allTx(), S.rates), o, o.months);
+    const pt = (rows) => rows.map((x) => ({ x: `${x.month}-15`, y: x.balance }));
+    const series = [{ name: 'как сейчас', cls: 's1', points: pt(r.base), dashed: true }, { name: 'сценарий', cls: 's2', points: pt(r.scen) }];
+    const box = $('#wi-line');
+    box.innerHTML = quiet(lineSVG(series, box.clientWidth || 320));
+    attachLineTooltip(box, series, fmt, (d) => monthYear(d));
+    const last = (rows) => rows[rows.length - 1].balance;
+    const diff = last(r.scen) - last(r.base);
+    $('#wi-res').innerHTML = `<div class="tiles">
+      <div class="tile"><span>Через ${o.months} мес.</span><b>${fmt(last(r.scen))}</b><small class="${diff >= 0 ? 'pos' : 'neg'}">${C.fmtMoney(diff, { sign: true })} к «как сейчас»</small></div>
+      <div class="tile"><span>Самая низкая точка</span><b class="${r.lowest.balance < 0 ? 'neg' : ''}">${fmt(r.lowest.balance)}</b><small class="muted">${monthYear(r.lowest.month + '-01')}</small></div>
+      ${r.cushion != null ? `<div class="tile"><span>Хватит на</span><b>${r.cushion.toLocaleString('ru-RU', { maximumFractionDigits: 1 })} мес.</b><small class="muted">расходов в конце</small></div>` : ''}
+      ${r.loan && o.loanExtra ? `<div class="tile"><span>Кредит закроется</span><b>${monthYear(r.loan.payoff)}</b><small class="pos">на ${r.loan.monthsSaved} мес. раньше, −${fmt(r.loan.saved)} процентов</small></div>` : ''}
+      ${r.goal ? `<div class="tile"><span>На цель в месяц</span><b>${fmt(r.goal.perMonth)}</b><small class="${r.goal.minBalance < 0 ? 'neg' : 'muted'}">${r.goal.minBalance < 0 ? 'денег не хватит' : 'денег хватает'}</small></div>` : ''}
+    </div>
+    <p class="muted small center">Основа прогноза: ${esc(r.basis)} · доход ${fmt(r.income)}/мес · расходы ${fmt(r.expense)}/мес</p>`;
+  };
+  draw();
+  let tm;
+  $('#wiform')?.addEventListener('input', () => {
+    clearTimeout(tm);
+    tm = setTimeout(draw, 150);
+  });
+}
+
+// ================= Подсказки-аномалии =================
+function dismissed() {
+  try {
+    return new Set(JSON.parse(localStorage.getItem('pocket.dismiss') || '[]'));
+  } catch {
+    return new Set();
+  }
+}
+function anomalyCard(limit = 3) {
+  const dis = dismissed();
+  const list = C.anomalies(S.config, C.toBase(S.config, allTx(), S.rates)).filter((a) => !dis.has(a.id));
+  if (!list.length) return '';
+  const shown = limit ? list.slice(0, limit) : list;
+  return `<section class="card notice"><h3>Заметил ${H('Что выбивается из обычного: рост категории, крупные траты, новые регулярные платежи, изменение цены подписки, возможные дубли. × — скрыть подсказку.')}</h3>
+    ${shown.map((a) => `<div class="anom k-${a.kind}"><button class="anom-b" data-act="anom" data-kind="${a.kind}" data-tx="${esc(a.tx || '')}" data-cat="${esc(a.cat || '')}"><b>${esc(a.title)}</b><span class="muted small">${esc(a.text)}</span></button><button class="icon-btn sm" data-act="anom-x" data-id="${esc(a.id)}" aria-label="Скрыть">${I('x')}</button></div>`).join('')}
+    ${limit && list.length > limit ? `<button class="btn link" data-act="anom-all">Ещё ${list.length - limit}</button>` : ''}
+  </section>`;
 }
 
 // ================= Журнал изменений =================

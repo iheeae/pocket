@@ -86,6 +86,7 @@
                     "principal": 186000 } ],
   "recurring":  [ { "id": "vps", "name": "VPS", "amount": 899, "day": 4, "category": "hosting", "account": "card", "match": "VPS" } ],
   "rules":      [ { "match": "лавка", "category": "delivery", "account": "card" } ], // автокатегория по тексту комментария
+  "saved_reports": [ { "id": "r1", "name": "Еда за полгода", "tab": "tables", "range": "6m" } ], // сохранённые виды отчётов (правит приложение)
   "debts":      [ { "id": "petya", "name": "Петя", "start": 0, "note": "", "archived": true } ], // люди: start — долг до начала учёта (+ мне должны, − я должен)
   "templates":  [ { "id": "metro", "name": "Метро", "type": "expense", "amount": 90, "category": "transit", "account": "card" } ]
 }
