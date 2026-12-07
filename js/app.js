@@ -8,7 +8,7 @@ import * as O from './offline.js';
 import * as Q from './qr.js';
 import { barsHTML, applyWidths, columnsSVG, attachTooltip, lineSVG, attachLineTooltip, barsSVG, legendHTML, calendarHTML } from './charts.js';
 
-const APP_VERSION = '1.12.0';
+const APP_VERSION = '1.13.0';
 const LOCK_AFTER_MS = 5 * 60 * 1000;
 
 // Защита от встраивания в чужие страницы.
@@ -387,6 +387,7 @@ function go(view) {
   if (view === 'cat') mountCat();
   if (view === 'loan') mountLoan();
   if (view === 'log') mountLog();
+  dueDot();
   window.scrollTo(0, 0);
 }
 
@@ -521,6 +522,7 @@ function renderHome() {
   };
 
   return `
+  ${dueBanner()}
   <section class="hero">
     <div class="label">Всего денег</div>
     <div class="big"><span data-count="${R.total}">${fmt(R.total)}</span></div>
@@ -2189,6 +2191,7 @@ function loanSheet(id) {
       <label>Остаток долга, ₽<input name="anchor_balance" inputmode="decimal" value="${l.anchor?.balance ?? ''}" required></label>
     </div>
     <label>Сумма кредита изначально, ₽ (для прогресса)<input name="principal" inputmode="decimal" value="${l.principal ?? ''}" placeholder="необязательно"></label>
+    <label><span class="lt">Ссылка на оплату ${H('Куда ведёт кнопка «Оплатить» в напоминании. Пусто — сайт банка из поля «Банк», если банк известен.')}</span><input name="pay_url" type="url" value="${esc(l.pay_url || '')}" placeholder="${esc(bankUrl(l.bank) || 'https://…')}"></label>
     <label>Заметка<input name="note" value="${esc(l.note || '')}" maxlength="300"></label>
     <div class="sheet-actions">
       ${id ? (l.archived ? `<button type="button" class="btn" data-act="loan-arch" data-id="${esc(id)}" data-v="0">Вернуть</button>` : `<button type="button" class="btn danger" data-act="loan-arch" data-id="${esc(id)}" data-v="1">В архив</button>`) : ''}
@@ -2203,6 +2206,7 @@ function submitLoan(f) {
   const vals = {
     name: fd.get('name').trim(),
     bank: fd.get('bank').trim() || undefined,
+    pay_url: safeUrl(fd.get('pay_url')) || undefined,
     rate: parseAmount(fd.get('rate')),
     payment: parseAmount(fd.get('payment')),
     pay_day: Math.max(1, Math.min(31, parseInt(fd.get('pay_day'), 10) || 1)),
@@ -2546,6 +2550,55 @@ function statusLine(e, st) {
   return `${bar}${parts.length ? `<span class="env-sub">${parts.join(' · ')}</span>` : ''}`;
 }
 
+// ---------- напоминания о платежах ----------
+// Сайты банков по названию (как люди их называют). Своя ссылка у платежа важнее.
+const BANKS = [
+  [/сбер|sber/i, 'https://online.sberbank.ru/'],
+  [/втб|vtb/i, 'https://online.vtb.ru/'],
+  [/т-?банк|тинькоф|tinkoff|tbank/i, 'https://www.tbank.ru/mybank/'],
+  [/альфа|alfa/i, 'https://web.alfabank.ru/'],
+  [/райф|raif/i, 'https://online.raiffeisen.ru/'],
+];
+const bankUrl = (name) => (name ? BANKS.find(([re]) => re.test(name))?.[1] : null) || null;
+const safeUrl = (u) => {
+  const v = String(u || '').trim();
+  return /^https:\/\/[^\s]+$/i.test(v) ? v : '';
+};
+
+// что напомнить: просрочено, сегодня, завтра, в ближайшие 3 дня — пока не отмечено «Оплачено»
+function dueList() {
+  const td = C.today();
+  return C.upcoming(S.config, allTx(), 3)
+    .filter((u) => !u.paid)
+    .map((u) => {
+      const src = u.kind === 'loan' ? (S.config.loans || []).find((l) => l.id === u.id) : (S.config.recurring || []).find((r) => r.id === u.id);
+      const days = Math.round((Date.parse(u.date) - Date.parse(td)) / 86400000);
+      return { ...u, days, url: safeUrl(src?.pay_url) || bankUrl(src?.bank) || '' };
+    })
+    .sort((a, b) => a.days - b.days);
+}
+
+function dueBanner() {
+  const list = dueList();
+  if (!list.length) return '';
+  const when = (d) => (d < 0 ? `просрочен на ${-d} ${plural(-d, 'день', 'дня', 'дней')}` : d === 0 ? 'сегодня' : d === 1 ? 'завтра' : `через ${d} ${plural(d, 'день', 'дня', 'дней')}`);
+  const urgent = list[0].days <= 0;
+  return `<section class="card due ${urgent ? 'urgent' : ''}">
+    <h3>${urgent ? (list[0].days < 0 ? 'Просрочен платёж' : 'Оплатить сегодня') : 'Скоро платёж'}</h3>
+    ${list.map((u) => `<div class="due-row ${u.days < 0 ? 'od' : u.days === 0 ? 'today' : ''}">
+      <span class="due-t"><b>${esc(u.name)}</b><span class="small">${fmt(u.amount)} · ${when(u.days)}</span></span>
+      <span class="due-b">${u.url ? `<a class="btn small primary" href="${esc(u.url)}" target="_blank" rel="noopener noreferrer">Оплатить</a>` : ''}<button class="btn small" data-act="upc-pay" data-kind="${u.kind}" data-id="${esc(u.id)}" data-date="${u.date}">Оплачено</button></span>
+    </div>`).join('')}
+  </section>`;
+}
+
+// красная точка на «Обзоре», если что-то нужно оплатить сегодня или просрочено
+function dueDot() {
+  const btn = $('#nav [data-view=home]');
+  if (!btn || !S.config) return;
+  btn.classList.toggle('due-dot', dueList().some((u) => u.days <= 0));
+}
+
 function upcomingCard() {
   const list = C.upcoming(S.config, allTx(), 14);
   if (!list.length) return '';
@@ -2762,6 +2815,8 @@ function recSheet(r) {
     <div class="row2"><label>Категория<select name="category">${S.config.categories.filter((c) => c.kind === 'out' && (!c.archived || c.id === it.category)).map((c) => `<option value="${c.id}" ${c.id === it.category ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
     <label>Со счёта<select name="account">${accOptions(it.account || payAcc())}</select></label></div>
     <label>Узнавать по комментарию (необязательно)<input name="match" value="${esc(it.match || '')}"></label>
+    <div class="row2"><label>Банк<input name="bank" value="${esc(it.bank || '')}" maxlength="40" placeholder="Сбер, ВТБ, Тинькофф…"></label>
+    <label><span class="lt">Ссылка на оплату ${H('Куда ведёт кнопка «Оплатить» в напоминании. Пусто — сайт банка, если банк указан.')}</span><input name="pay_url" type="url" value="${esc(it.pay_url || '')}" placeholder="https://…"></label></div>
     <div class="sheet-actions">${it.id ? `<button type="button" class="btn danger" data-act="rec-del" data-id="${esc(it.id)}">Удалить</button>` : ''}<button class="btn primary grow" type="submit">Сохранить</button></div>
   </form>`);
 }
@@ -2791,7 +2846,7 @@ function recAction(act, b) {
 function submitRec(f) {
   const fd = new FormData(f);
   const id = f.dataset.id;
-  const v = { name: fd.get('name').trim(), amount: parseAmount(fd.get('amount')), day: Math.max(1, Math.min(31, parseInt(fd.get('day'), 10) || 1)), category: fd.get('category'), account: fd.get('account'), match: fd.get('match').trim() || undefined };
+  const v = { name: fd.get('name').trim(), amount: parseAmount(fd.get('amount')), day: Math.max(1, Math.min(31, parseInt(fd.get('day'), 10) || 1)), category: fd.get('category'), account: fd.get('account'), match: fd.get('match').trim() || undefined, bank: (fd.get('bank') || '').trim() || undefined, pay_url: safeUrl(fd.get('pay_url')) || undefined };
   if (!Number.isFinite(v.amount) || v.amount <= 0) return toast('Введите сумму', 'err');
   busy(async () => {
     await saveConfig((d) => {

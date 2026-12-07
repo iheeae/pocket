@@ -653,3 +653,19 @@ select.dd-native { position: absolute; inset: 0; width: 100%; height: 100%; opac
 .today-int .ti-row span { color: var(--text-2); font-size: 14px; }
 .today-int .ti-row b { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .today-int p { margin: 6px 0 0; }
+
+/* ================= Напоминания о платежах ================= */
+.card.due { border: 1px solid color-mix(in srgb, var(--warn, #e0a43a) 45%, transparent); background: color-mix(in srgb, var(--warn, #e0a43a) 8%, var(--surface)); }
+.card.due.urgent { border-color: color-mix(in srgb, var(--neg) 55%, transparent); background: color-mix(in srgb, var(--neg) 9%, var(--surface)); }
+.card.due h3 { color: var(--warn, #e0a43a); text-transform: uppercase; letter-spacing: .04em; font-size: 13px; }
+.card.due.urgent h3 { color: var(--neg); }
+.due-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); }
+.due-row:first-of-type { border-top: 0; }
+.due-t { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.due-t b { overflow-wrap: anywhere; }
+.due-t .small { color: var(--text-2); }
+.due-row.today .due-t .small, .due-row.od .due-t .small { color: var(--neg); font-weight: 600; }
+.due-b { display: flex; gap: 6px; flex: none; }
+.due-b a.btn { text-decoration: none; }
+#nav button.due-dot .ni { position: relative; }
+#nav button.due-dot .ni::after { content: ''; position: absolute; top: -1px; right: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--neg); box-shadow: 0 0 0 2px var(--surface); }
