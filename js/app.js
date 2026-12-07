@@ -5,7 +5,7 @@ import { $, $$, esc, toast, download, parseAmount, openSheet, closeSheet } from 
 import { makeXlsx } from './xlsx.js';
 import { barsHTML, applyWidths, columnsSVG, attachTooltip, lineSVG, attachLineTooltip, barsSVG, legendHTML, calendarHTML } from './charts.js';
 
-const APP_VERSION = '1.5.1';
+const APP_VERSION = '1.6.0';
 const LOCK_AFTER_MS = 5 * 60 * 1000;
 
 // Защита от встраивания в чужие страницы.
@@ -534,6 +534,7 @@ function renderSettings() {
     <p class="muted small">Операций: ${allTx().length} · файлов по месяцам: ${Object.keys(S.months).length}</p>
     <button class="btn" data-act="refresh">Обновить данные</button>
     <button class="btn" data-act="backup">Резервная копия (JSON)</button>
+    <button class="btn" data-act="paste-tx">Вставить операции</button>
   </section>
   <section class="card">
     <h3>Тема</h3>
@@ -788,7 +789,7 @@ function onClick(e) {
   if (act === 'plan' || act.startsWith('plan-')) return planAction(act, b);
   if (act.startsWith('rec-') || act === 'upc-pay') return recAction(act, b);
   if (['sel', 'sel-mode', 'sel-all', 'bulk-cat', 'bulk-tag', 'bulk-del'].includes(act)) return selAction(act, b);
-  if (['tpl-use', 'tpl-save', 'split-on', 'split-add', 'split-del', 'backup', 'xlsx'].includes(act) || act.startsWith('lst-')) return inputAction(act, b);
+  if (['tpl-use', 'tpl-save', 'split-on', 'split-add', 'split-del', 'backup', 'xlsx', 'paste-tx'].includes(act) || act.startsWith('lst-')) return inputAction(act, b);
   switch (act) {
     case 'nav':
       if (b.dataset.view === 'q') S.filter = {};
@@ -1016,6 +1017,8 @@ async function onSubmit(e) {
   if (!kind) return;
   e.preventDefault();
   const fd = new FormData(f);
+
+  if (kind === 'paste') return pasteSubmit(f, fd);
 
   if (kind === 'setup') {
     if (fd.get('pin') !== fd.get('pin2')) return showSetup('PIN не совпадает');
@@ -2478,6 +2481,7 @@ function inputAction(act, b) {
     drawSheet();
     return updateSplitLeft();
   }
+  if (act === 'paste-tx') return pasteSheet();
   if (act === 'backup') {
     const data = { exported: new Date().toISOString(), config: S.config, months: Object.fromEntries(Object.entries(S.months).map(([k, v]) => [k, v.tx])), plans: Object.fromEntries(Object.entries(S.plans || {}).map(([k, v]) => [k, v.data])) };
     return download(`finance_backup_${C.today()}.json`, JSON.stringify(data, null, 2), 'application/json');
@@ -2587,7 +2591,7 @@ function submitLst(f) {
 
 // ================= Первый запуск: пустой приватный репозиторий =================
 
-const KIT = ['README.md', 'AGENTS.md', 'INPUT.md', 'tools/fin.mjs', 'tools/core.mjs'];
+const KIT = ['RULES.md', 'START.md', 'README.md', 'AGENTS.md', 'INPUT.md', 'tools/fin.mjs', 'tools/core.mjs'];
 
 function showInit(err = '') {
   $('#title').textContent = 'Первый запуск';
@@ -2616,6 +2620,70 @@ async function initRepo(fd) {
     }
   }
   await S.repo.putJSON('data/config.json', tpl, undefined, 'init: стартовая структура');
+}
+
+// ================= Вставка операций (JSON от ассистента) =================
+const TX_FIELDS = new Set(['id', 'date', 'type', 'amount', 'delta', 'account', 'to', 'category', 'envelope', 'to_envelope', 'budget', 'note', 'src', 'ts', 'q', 'a', 'a_ts', 'ext', 'loan', 'prepay', 'tags', 'group']);
+
+function pasteSheet(err = '', text = '') {
+  openSheet(`<form data-form="paste" class="cfgform" autocomplete="off">
+    <div class="sheet-h"><b>Вставить операции ${H('JSON-массив записей в формате INPUT.md — например, от ассистента без доступа к GitHub. Записи проверяются перед сохранением, повторы по id пропускаются.')}</b><button type="button" class="btn link" data-act="sheet-close">Закрыть</button></div>
+    <label>JSON<textarea name="json" rows="10" spellcheck="false" placeholder='[{"date":"2026-12-07","type":"expense","amount":230,"account":"card","category":"cafe","note":"кофе"}]'>${esc(text)}</textarea></label>
+    ${err ? `<p class="err">${esc(err)}</p>` : ''}
+    <div class="sheet-actions"><button class="btn primary" type="submit">Проверить и записать</button></div>
+  </form>`);
+}
+
+function parsePasted(text) {
+  const clean = text.trim().replace(/^```[a-z]*\s*/i, '').replace(/```\s*$/, '');
+  let v = JSON.parse(clean);
+  if (v && !Array.isArray(v) && Array.isArray(v.tx)) v = v.tx;
+  if (!Array.isArray(v)) v = [v];
+  const ts = new Date().toISOString();
+  const have = new Set(allTx().map((t) => t.id));
+  const errs = [], add = [];
+  let dup = 0;
+  for (const [i, raw] of v.entries()) {
+    if (!raw || typeof raw !== 'object') { errs.push(`№${i + 1}: не объект`); continue; }
+    const t = { ...raw };
+    if (typeof t.amount === 'string') t.amount = parseAmount(t.amount);
+    if (t.id && have.has(t.id)) { dup++; continue; }
+    t.src ||= 'agent';
+    if (!t.id) {
+      const rnd = Array.from(crypto.getRandomValues(new Uint8Array(6)), (x) => 'abcdefghijklmnopqrstuvwxyz0123456789'[x % 36]).join('');
+      t.id = ['agent', 'dot'].includes(t.src) ? `a${String(t.date || '').replaceAll('-', '')}${rnd}` : C.newId(new Date(`${t.date}T12:00:00Z`));
+    }
+    t.ts ||= ts;
+    const where = `№${i + 1} (${t.date || '?'} ${t.amount ?? ''})`;
+    for (const k of Object.keys(t)) if (!TX_FIELDS.has(k)) errs.push(`${where}: лишнее поле «${k}»`);
+    if (typeof t.amount === 'number' && Math.round(t.amount * 100) !== t.amount * 100) errs.push(`${where}: больше двух знаков после точки`);
+    const cat = S.config.categories.find((c) => c.id === t.category);
+    if (t.type === 'expense' && cat && cat.kind !== 'out') errs.push(`${where}: категория дохода у расхода`);
+    if (t.type === 'income' && cat && cat.kind !== 'in') errs.push(`${where}: категория расхода у дохода`);
+    if ((t.type === 'expense' || t.type === 'income') && !t.category) errs.push(`${where}: нет категории`);
+    have.add(t.id);
+    add.push(t);
+  }
+  errs.push(...C.validate(S.config, add));
+  return { add, errs, dup };
+}
+
+function pasteSubmit(f, fd) {
+  const text = fd.get('json') || '';
+  let res;
+  try {
+    res = parsePasted(text);
+  } catch {
+    return pasteSheet('Не получается прочитать JSON', text);
+  }
+  if (res.errs.length) return pasteSheet(res.errs.slice(0, 6).join(' · ') + (res.errs.length > 6 ? ` · и ещё ${res.errs.length - 6}` : ''), text);
+  if (!res.add.length) return pasteSheet(res.dup ? 'Все записи уже есть' : 'Нет записей', text);
+  return busy(async () => {
+    await addMany(res.add, `вставка: +${res.add.length}`);
+    closeSheet();
+    toast(`Записано: ${res.add.length}${res.dup ? `, пропущено повторов: ${res.dup}` : ''}`);
+    rerender();
+  });
 }
 
 // ================= Проценты =================
