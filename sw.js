@@ -1,5 +1,5 @@
 // Кэширует только оболочку приложения. Запросы к api.github.com не трогает и не кэширует.
-const CACHE = 'pocket-v0.2.0';
+const CACHE = 'pocket-v0.3.0';
 const SHELL = [
   './',
   './index.html',
