@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src https://api.github.com; manifest-src 'self'; worker-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow, noarchive, nosnippet">
+  <meta name="googlebot" content="noindex, nofollow">
+  <meta name="yandex" content="noindex, nofollow">
+  <meta name="theme-color" content="#141416">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>Карман</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <header class="top">
+    <h1 id="title">Карман</h1>
+    <div id="hdr-actions" hidden>
+      <button class="icon-btn" data-act="refresh" aria-label="Обновить" title="Обновить">⟳</button>
+      <button class="icon-btn" data-act="nav" data-view="set" aria-label="Настройки" title="Настройки">⚙</button>
+    </div>
+  </header>
+
+  <main id="main"><div class="loading">Загружаю…</div></main>
+
+  <nav id="nav" hidden>
+    <button data-act="nav" data-view="home"><span class="ni">◎</span><span>Обзор</span></button>
+    <button data-act="nav" data-view="ops"><span class="ni">≡</span><span>Операции</span></button>
+    <button class="plus" data-act="add" aria-label="Добавить операцию">+</button>
+    <button data-act="nav" data-view="env"><span class="ni">▤</span><span>Конверты</span></button>
+    <button data-act="nav" data-view="rep"><span class="ni">▥</span><span>Отчёты</span></button>
+  </nav>
+
+  <div id="sheet" class="sheet-wrap" hidden>
+    <div class="sheet" role="dialog" aria-modal="true"><div id="sheet-body"></div></div>
+  </div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <noscript>Для работы нужен JavaScript.</noscript>
+</body>
+</html>

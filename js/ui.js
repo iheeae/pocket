@@ -1,0 +1,53 @@
+// Мелкие помощники интерфейса.
+
+export const $ = (sel, root = document) => root.querySelector(sel);
+export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+
+export function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+}
+
+let toastTimer;
+export function toast(msg, kind = '') {
+  const el = $('#toast');
+  el.textContent = msg;
+  el.className = `toast show ${kind}`;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (el.className = 'toast'), kind === 'err' ? 5000 : 2500);
+}
+
+export function download(name, text, type = 'text/csv;charset=utf-8') {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+// «450+120-50» → 520. Только цифры, точка/запятая, плюс и минус.
+export function parseAmount(s) {
+  const clean = String(s || '').replace(/\s/g, '').replace(/,/g, '.');
+  if (!/^[\d.+-]+$/.test(clean)) return NaN;
+  const parts = clean.match(/[+-]?[\d.]+/g);
+  if (!parts || parts.join('') !== clean) return NaN;
+  return Math.round(parts.reduce((s, p) => s + parseFloat(p), 0) * 100) / 100;
+}
+
+export function openSheet(html) {
+  const sh = $('#sheet');
+  $('#sheet-body').innerHTML = html;
+  sh.hidden = false;
+  requestAnimationFrame(() => sh.classList.add('open'));
+}
+
+export function closeSheet() {
+  const sh = $('#sheet');
+  sh.classList.remove('open');
+  setTimeout(() => {
+    sh.hidden = true;
+    $('#sheet-body').innerHTML = '';
+  }, 200);
+}
