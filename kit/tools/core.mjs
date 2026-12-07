@@ -249,7 +249,7 @@ export function goalStatus(env, balance, at = today()) {
   if (env.deadline && left > 0) {
     const days = Math.max(0, (Date.parse(env.deadline) - Date.parse(at)) / 86400000);
     periods = Math.max(1, Math.ceil(days / 15.2));
-    perPeriod = Math.ceil(left / periods);
+    perPeriod = Math.ceil((left / periods) * 100) / 100;
   }
   return { target: env.target, left, pct, perPeriod, periods, deadline: env.deadline || null };
 }
@@ -283,8 +283,8 @@ export function validate(config, txs) {
 
 // ---------- формат ----------
 
-export function fmtMoney(v, { sign = false, cents = false } = {}) {
-  const n = Number(v) || 0;
+export function fmtMoney(v, { sign = false, cents = true } = {}) {
+  const n = round2(Number(v) || 0);
   const s = Math.abs(n).toLocaleString('ru-RU', { minimumFractionDigits: cents ? 2 : 0, maximumFractionDigits: cents ? 2 : 0 });
   const pre = n < 0 ? '−' : sign && n > 0 ? '+' : '';
   return `${pre}${s} ₽`;
@@ -320,10 +320,24 @@ export function toCSV(config, txs) {
 
 // ================= Кредиты =================
 // loan: { id, name, bank, rate (% годовых), payment, pay_day, anchor: {date, balance}, prepay_mode: 'term'|'payment', term_end? 'ГГГГ-ММ' }
-// Проценты считаются по дням (остаток × ставка × дней / 365), как в большинстве банков.
+// Проценты — по дням: остаток × ставка × дней / дней в году (365 или 366), как в графиках банков.
+// На каждом платеже проценты округляются до копейки, остальное платежа идёт в тело.
 
 const DAY = 86400000;
 const dDiff = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / DAY);
+
+// Сумма «дней / дней в году» за дни (a, b] — с учётом високосных лет.
+function yearFrac(a, b) {
+  let f = 0, cur = a;
+  while (cur < b) {
+    const y = +new Date(Date.parse(cur) + DAY).toISOString().slice(0, 4); // год первого дня отрезка
+    const yEnd = `${y}-12-31`;
+    const to = b < yEnd ? b : yEnd;
+    f += dDiff(cur, to) / ((y % 4 === 0 && y % 100 !== 0) || y % 400 === 0 ? 366 : 365);
+    cur = to;
+  }
+  return f;
+}
 
 export function pmt(B, i, n) {
   if (n <= 0) return B;
@@ -374,14 +388,15 @@ export function loanCalc(config, loan, txs, opts = {}) {
 
   const accrue = (to) => {
     if (to > last) {
-      accrued += (B * r * dDiff(last, to)) / 365;
+      accrued += B * r * yearFrac(last, to);
       last = to;
     }
   };
   const apply = (date, amount, kind, pmode) => {
     accrue(date);
+    accrued = round2(accrued);
     const interest = Math.min(amount, accrued);
-    accrued -= interest;
+    accrued = round2(accrued - interest);
     const principal = Math.min(B, amount - interest);
     B = round2(B - principal);
     rows.push({ date, payment: round2(interest + principal), interest: round2(interest), principal: round2(principal), balance: B, kind });
@@ -412,7 +427,7 @@ export function loanCalc(config, loan, txs, opts = {}) {
   while (B > 0.01 && guard++ < 600) {
     const next = nextPayDate(d, loan.pay_day || +loan.anchor.date.slice(8));
     if (!oneTimeDone && opts.oneTime.date <= next) {
-      const res = apply(opts.oneTime.date, Math.min(opts.oneTime.amount, B + accrued + (B * r * Math.max(0, dDiff(last, opts.oneTime.date))) / 365), 'prepay', opts.mode || loan.prepay_mode || 'term');
+      const res = apply(opts.oneTime.date, Math.min(opts.oneTime.amount, round2(B + accrued + B * r * (opts.oneTime.date > last ? yearFrac(last, opts.oneTime.date) : 0))), 'prepay', opts.mode || loan.prepay_mode || 'term');
       interestFuture += res.interest;
       oneTimeDone = true;
       if (B <= 0.01) break;
@@ -882,7 +897,8 @@ function periodInterest(acc, bal, a, b, prevEnd, rateFn = () => acc.rate || 0) {
   let sum = 0;
   for (const d of days) {
     const base = Math.max(0, (bal.get(d) ?? 0) + (acc.payout === 'daily' ? sum : 0));
-    sum += (base * rateFn(d)) / 100 / daysInYear(d);
+    const v = (base * rateFn(d)) / 100 / daysInYear(d);
+    sum += acc.payout === 'daily' ? round2(v) : v; // ежедневная выплата — каждый день округляется до копейки
   }
   return { amount: round2(sum), base: null };
 }

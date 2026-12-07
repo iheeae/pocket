@@ -5,7 +5,7 @@ import { $, $$, esc, toast, download, parseAmount, openSheet, closeSheet } from 
 import { makeXlsx } from './xlsx.js';
 import { barsHTML, applyWidths, columnsSVG, attachTooltip, lineSVG, attachLineTooltip, barsSVG, legendHTML, calendarHTML } from './charts.js';
 
-const APP_VERSION = '1.5.0';
+const APP_VERSION = '1.5.1';
 const LOCK_AFTER_MS = 5 * 60 * 1000;
 
 // Защита от встраивания в чужие страницы.
