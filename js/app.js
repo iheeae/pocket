@@ -8,7 +8,7 @@ import * as O from './offline.js';
 import * as Q from './qr.js';
 import { barsHTML, applyWidths, columnsSVG, attachTooltip, lineSVG, attachLineTooltip, barsSVG, legendHTML, calendarHTML } from './charts.js';
 
-const APP_VERSION = '1.11.3';
+const APP_VERSION = '1.12.0';
 const LOCK_AFTER_MS = 5 * 60 * 1000;
 
 // Защита от встраивания в чужие страницы.
@@ -1991,6 +1991,7 @@ function renderLoans() {
         <span>Закроется<b>${c.balance > 0 ? monthYear(c.payoff) : 'закрыт'}</b></span>
       </div>
       ${c.balance > 0 ? `<div class="muted small">Ещё переплата процентами: <b class="neg">${fmt(c.interestFuture)}</b> · осталось платежей: ${c.monthsLeft}</div>` : ''}
+      ${c.balance > 0 && l.rate ? (() => { const d = C.loanToday(S.config, l, tx); return `<div class="muted small">Сегодня набежало <b>${fmt(d.accrued)}</b> · +${fmt(d.daily)} в день</div>`; })() : ''}
     </button>`;
   }).join('') || '<p class="muted center">Кредитов нет.</p>'}
   <div class="toolbar"><button class="btn" data-act="loan-new">+ Добавить кредит</button></div>
@@ -2053,6 +2054,16 @@ function renderLoan() {
     <div class="big"><span data-count="${c.balance}">${fmt(c.balance)}</span></div>
     <div class="sub">Ставка <b>${l.rate}%</b> · платёж <b>${fmt(c.payment)}</b> ${l.pay_day ? `${l.pay_day}-го` : ''} · закроется в <b>${monthYearIn(c.payoff)}</b></div>
   </section>
+  ${(() => {
+    const d = C.loanToday(S.config, l, tx);
+    if (!(c.balance > 0) || !l.rate) return '';
+    return `<section class="card today-int">
+      <div class="ti-row"><span>Набежало процентов с ${C.fmtDate(d.since)}</span><b class="neg">${fmt(d.accrued)}</b></div>
+      <div class="ti-row"><span>Каждый день прибавляется ${H(`Остаток ${fmt(d.balance)} × ${l.rate}% / ${+C.today().slice(0, 4) % 4 === 0 ? 366 : 365} дней. Проценты начисляются ежедневно и списываются из ближайшего платежа, остальное платежа идёт в тело.`)}</span><b>+${fmt(d.daily)}</b></div>
+      <div class="ti-row"><span>Закрыть целиком сегодня ${H('Остаток долга плюс проценты, набежавшие на сегодня. Точную сумму полного досрочного погашения называет банк.')}</span><b>${fmt(d.payoff)}</b></div>
+      ${d.next ? `<p class="muted small">Платёж ${C.fmtDate(d.next.date)}: проценты ${fmt(d.next.interest)}, в тело ${fmt(d.next.principal)}${d.assumed ? ' · прошлые платежи считаются внесёнными по графику' : ''}</p>` : ''}
+    </section>`;
+  })()}
   <div class="tiles">
     <div class="tile"><span>Переплата впереди</span><b class="neg">${fmt(c.interestFuture)}</b></div>
     <div class="tile"><span>Уплачено процентов</span><b>${fmt(c.factInterest)}</b></div>

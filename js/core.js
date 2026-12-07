@@ -598,6 +598,21 @@ export function scheduleCheck(config, loan) {
   return { rows: loan.schedule.length, compared: n, maxDiff: max, at, from: loan.schedule[0].date, to: loan.schedule[loan.schedule.length - 1].date };
 }
 
+// Проценты по дням на сегодня: остаток после последнего платежа (записанного или по графику),
+// сколько процентов набежало с того дня, сколько прибавляется за день и сумма полного погашения сегодня.
+export function loanToday(config, loan, txs, at = today()) {
+  const c = loanCalc(config, loan, txs);
+  const r = (loan.rate || 0) / 100;
+  const past = c.rows.filter((x) => x.date <= at);
+  const base = past.length ? past[past.length - 1] : { date: loan.anchor.date, balance: loan.anchor.balance };
+  const days = base.date < at ? dDiff(base.date, at) : 0;
+  const accrued = round2(base.date < at ? base.balance * r * yearFrac(base.date, at) : 0);
+  const y = +at.slice(0, 4);
+  const daily = round2((base.balance * r) / ((y % 4 === 0 && y % 100 !== 0) || y % 400 === 0 ? 366 : 365));
+  const next = c.rows.find((x) => x.date > at && x.kind !== 'prepay');
+  return { since: base.date, days, balance: base.balance, accrued, daily, payoff: round2(base.balance + accrued), next: next ? { date: next.date, interest: next.interest, principal: next.principal } : null, assumed: past.some((x) => x.kind === 'due') };
+}
+
 // Сколько процентов было бы без досрочек — для «сэкономлено».
 export function loanSavings(config, loan, txs) {
   const base = loanCalc(config, loan, [], { ignoreFact: true });
