@@ -10,8 +10,8 @@ import * as C from './core.mjs';
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const TX_DIR = path.join(ROOT, 'data/tx');
-const ALLOWED = new Set(['id', 'date', 'type', 'amount', 'delta', 'account', 'to', 'category', 'envelope', 'to_envelope', 'budget', 'note', 'src', 'ts', 'q', 'a', 'a_ts', 'ext', 'loan', 'prepay', 'tags', 'group']);
-const DOT_TYPES = new Set(['expense', 'income', 'transfer']);
+const ALLOWED = new Set(['id', 'date', 'type', 'amount', 'delta', 'account', 'to', 'category', 'envelope', 'to_envelope', 'budget', 'note', 'src', 'ts', 'q', 'a', 'a_ts', 'ext', 'loan', 'prepay', 'tags', 'group', 'debt', 'dir', 'rate', 'to_amount']);
+const DOT_TYPES = new Set(['expense', 'income', 'transfer', 'debt']);
 // внешние ассистенты голосового ввода: «dot» (у владельца этого каркаса) и общий «agent»
 const AGENT_SRC = new Set(['dot', 'agent']);
 
@@ -63,7 +63,7 @@ function check() {
       if (t.date && C.monthOf(t.date) !== ym) errs.push(`${where}: дата ${t.date} не из месяца ${ym}`);
       for (const k of Object.keys(t)) if (!ALLOWED.has(k)) errs.push(`${where}: неизвестное поле «${k}»`);
       if (AGENT_SRC.has(t.src)) {
-        if (!DOT_TYPES.has(t.type)) errs.push(`${where}: ассистент может писать только expense/income/transfer`);
+        if (!DOT_TYPES.has(t.type)) errs.push(`${where}: ассистент может писать только expense/income/transfer/debt`);
         if (!/^[da]\d{8}[a-z0-9]{6}$/.test(t.id || '')) errs.push(`${where}: id ассистента должен быть вида a20261207ab12cd`);
         // архив проверяем только у свежих записей: старые могли быть сделаны до переноса в архив
         const fresh = t.ts && Date.now() - Date.parse(t.ts) < 3 * 86400000;

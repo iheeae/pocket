@@ -5,7 +5,7 @@ import { $, $$, esc, toast, download, parseAmount, openSheet, closeSheet } from 
 import { makeXlsx } from './xlsx.js';
 import { barsHTML, applyWidths, columnsSVG, attachTooltip, lineSVG, attachLineTooltip, barsSVG, legendHTML, calendarHTML } from './charts.js';
 
-const APP_VERSION = '1.7.0';
+const APP_VERSION = '1.8.0';
 const LOCK_AFTER_MS = 5 * 60 * 1000;
 
 // Защита от встраивания в чужие страницы.
@@ -27,7 +27,10 @@ const S = {
   hiddenAt: 0,
 };
 
-const fmt = (v) => C.fmtMoney(v);
+const fmt = (v, o) => C.fmtMoney(v, o);
+// сумма в валюте счёта
+const fmtA = (v, acc, o = {}) => C.fmtMoney(v, { ...o, cur: C.accCur(S.config, acc) });
+const isForeign = (acc) => C.accCur(S.config, acc) !== C.baseCur(S.config);
 // иконка из спрайта в index.html
 const I = (n, cls = '') => `<svg class="i ${cls}" aria-hidden="true"><use href="#i-${n}"/></svg>`;
 // значок «i» с подсказкой по наведению/тапу
@@ -224,6 +227,7 @@ async function loadAll() {
     if (p) S.months[files[i].name.slice(0, 7)] = { sha: p.sha, tx: p.data.tx || [] };
   });
   await loadPlans();
+  await loadRates();
   try {
     await autoInterest();
   } catch (e) {
@@ -239,7 +243,7 @@ function fail(e) {
 
 // ---------- навигация ----------
 
-const TITLES = { home: 'Обзор', ops: 'Операции', env: 'Конверты', rep: 'Отчёты', q: 'Вопросы', set: 'Настройки', 'cfg-cat': 'Категории', 'cfg-env': 'Конверты и цели', 'cfg-acc': 'Счета', 'cfg-open': 'Входящие остатки', 'cfg-gen': 'Общие', loans: 'Кредиты', loan: 'Кредит', cat: 'Категория', plans: 'Планы', plan: 'План', 'cfg-rec': 'Регулярные платежи', 'lst-rules': 'Правила категорий', 'lst-tpl': 'Шаблоны' };
+const TITLES = { home: 'Обзор', ops: 'Операции', env: 'Конверты', rep: 'Отчёты', q: 'Вопросы', set: 'Настройки', 'cfg-cat': 'Категории', 'cfg-env': 'Конверты и цели', 'cfg-acc': 'Счета', 'cfg-open': 'Входящие остатки', 'cfg-gen': 'Общие', loans: 'Долги', loan: 'Кредит', cat: 'Категория', plans: 'Планы', plan: 'План', 'cfg-rec': 'Регулярные платежи', 'lst-rules': 'Правила категорий', 'lst-tpl': 'Шаблоны', log: 'Журнал изменений' };
 
 function go(view) {
   if (!S.repo) return;
@@ -250,7 +254,7 @@ function go(view) {
   S.view = view;
   $('#title').textContent = TITLES[view];
   $$('#nav [data-view]').forEach((b) => b.classList.toggle('on', b.dataset.view === view));
-  const r = { home: renderHome, ops: renderOps, env: renderEnv, rep: renderReports, q: renderQuestions, set: renderSettings, 'cfg-cat': renderCfgCat, 'cfg-env': renderCfgEnv, 'cfg-acc': renderCfgAcc, 'cfg-open': renderCfgOpen, 'cfg-gen': renderCfgGen, loans: renderLoans, loan: renderLoan, cat: renderCat, plans: renderPlans, plan: renderPlan, 'cfg-rec': renderCfgRec, 'lst-rules': () => renderLst('rules'), 'lst-tpl': () => renderLst('templates') }[view];
+  const r = { home: renderHome, ops: renderOps, env: renderEnv, rep: renderReports, q: renderQuestions, set: renderSettings, 'cfg-cat': renderCfgCat, 'cfg-env': renderCfgEnv, 'cfg-acc': renderCfgAcc, 'cfg-open': renderCfgOpen, 'cfg-gen': renderCfgGen, loans: renderLoans, loan: renderLoan, cat: renderCat, plans: renderPlans, plan: renderPlan, 'cfg-rec': renderCfgRec, 'lst-rules': () => renderLst('rules'), 'lst-tpl': () => renderLst('templates'), log: renderLog }[view];
   const main = $('#main');
   main.classList.remove('enter');
   main.innerHTML = r();
@@ -263,6 +267,7 @@ function go(view) {
   if (view === 'rep') mountReports();
   if (view === 'cat') mountCat();
   if (view === 'loan') mountLoan();
+  if (view === 'log') mountLog();
   window.scrollTo(0, 0);
 }
 
@@ -299,17 +304,23 @@ function txTitle(t) {
   if (t.type === 'transfer') return `${x.acc.get(t.account)?.name || t.account} → ${x.acc.get(t.to)?.name || t.to}`;
   if (t.type === 'alloc') return `${x.env.get(t.envelope)?.name || t.envelope} → ${x.env.get(t.to_envelope)?.name || t.to_envelope}`;
   if (t.type === 'adjust') return 'Корректировка';
+  if (t.type === 'debt') {
+    const d = (S.config.debts || []).find((y) => y.id === t.debt);
+    return `${t.dir === 'give' ? 'Отдал' : 'Получил'} · ${d?.name || t.debt}`;
+  }
   return x.cat.get(t.category)?.name || (t.type === 'income' ? 'Доход' : 'Без категории');
 }
 
 function txAmount(t) {
-  if (t.type === 'expense') return `<span class="amt">${fmt(-t.amount)}</span>`;
-  if (t.type === 'income') return `<span class="amt pos">${fmt(t.amount, { sign: true })}</span>`;
-  if (t.type === 'adjust') return `<span class="amt ${t.delta > 0 ? 'pos' : ''}">${C.fmtMoney(t.delta, { sign: true })}</span>`;
-  return `<span class="amt neutral">${fmt(t.amount)}</span>`;
+  const f = (v, o) => (t.account ? fmtA(v, t.account, o) : fmt(v, o));
+  if (t.type === 'expense') return `<span class="amt">${f(-t.amount)}</span>`;
+  if (t.type === 'income') return `<span class="amt pos">${f(t.amount, { sign: true })}</span>`;
+  if (t.type === 'adjust') return `<span class="amt ${t.delta > 0 ? 'pos' : ''}">${f(t.delta, { sign: true })}</span>`;
+  if (t.type === 'debt') return `<span class="amt ${t.dir === 'take' ? 'pos' : ''} neutral">${f(t.dir === 'give' ? -t.amount : t.amount, { sign: true })}</span>`;
+  return `<span class="amt neutral">${f(t.amount)}</span>`;
 }
 
-const KIND_ICON = { expense: I('out'), income: I('in'), transfer: I('transfer'), alloc: I('alloc'), adjust: I('adjust') };
+const KIND_ICON = { expense: I('out'), income: I('in'), transfer: I('transfer'), alloc: I('alloc'), adjust: I('adjust'), debt: I('debt') };
 
 function txRow(t, { date = false } = {}) {
   const x = ix();
@@ -338,9 +349,9 @@ function envRows(envs, R, st, editable = false) {
       const eta = st && (e.type === 'goal' || e.type === 'reserve') && e.target ? goalLine(e) : '';
       const row = `<button class="env" data-act="env" data-id="${esc(e.id)}">
         <span class="env-name">${esc(withIco(e))}</span>
-        <span class="env-val ${v < 0 ? 'neg' : ''}">${fmt(v)}</span>
+        <span class="env-val ${v < 0 ? 'neg' : ''}">${fmtA(v, e.account)}</span>
         ${g ? `<span class="prog"><span class="prog-fill" data-w="${(g.pct * 100).toFixed(1)}"></span></span>
-               <span class="env-sub">из ${fmt(g.target)}${g.perPeriod ? ` · ${fmt(g.perPeriod)} в период` : ''}</span>` : ''}
+               <span class="env-sub">из ${fmtA(g.target, e.account)}${g.perPeriod ? ` · ${fmtA(g.perPeriod, e.account)} в период` : ''}</span>` : ''}
         ${extra}${eta}
       </button>`;
       return editable && e.type !== 'unalloc' ? `<div class="env-wrap">${row}<button class="icon-btn sm" data-act="cfg-edit" data-kind="env" data-id="${esc(e.id)}" aria-label="Изменить конверт">${I('edit')}</button></div>` : row;
@@ -352,10 +363,11 @@ function envRows(envs, R, st, editable = false) {
 
 function renderHome() {
   const tx = allTx();
-  const R = C.compute(S.config, tx);
+  const R = C.compute(S.config, tx, { rates: S.rates });
   const x = ix();
   const ps = C.periodStart(S.config, tx);
-  const t = C.totals(tx, ps, C.today());
+  const t = C.totals(C.toBase(S.config, tx, S.rates), ps, C.today());
+  const ds = C.debtStatus(S.config, C.toBase(S.config, tx, S.rates));
   const qs = tx.filter((t) => t.q && !t.a);
   const nz = (e) => Math.abs(R.budget[e.id] || 0) >= 1;
   const spend = [...x.env.values()].filter((e) => (e.type === 'period' && (!e.archived || nz(e))) || (e.type === 'unalloc' && nz(e)));
@@ -366,6 +378,7 @@ function renderHome() {
     <div class="label">Всего денег</div>
     <div class="big"><span data-count="${R.total}">${fmt(R.total)}</span></div>
     <div class="sub">Период с ${C.fmtDate(ps)}: потрачено <b>${fmt(t.expense)}</b>${t.income ? ` · пришло <b>${fmt(t.income)}</b>` : ''}</div>
+    ${ds.owedToMe || ds.iOwe ? `<button class="sub link-sub" data-act="nav" data-view="loans">${ds.owedToMe ? `мне должны <b>${fmt(ds.owedToMe)}</b>` : ''}${ds.owedToMe && ds.iOwe ? ' · ' : ''}${ds.iOwe ? `я должен <b>${fmt(ds.iOwe)}</b>` : ''}</button>` : ''}
   </section>
 
   ${qs.length ? `<button class="card alert" data-act="nav" data-view="q"><span class="badge warn">?</span> Есть вопросы по операциям: <b>${qs.length}</b></button>` : ''}
@@ -405,6 +418,7 @@ function renderOps() {
     ['income', 'Доходы'],
     ['transfer', 'Переводы'],
     ['alloc', 'Конверты'],
+    ...((S.config.debts || []).length ? [['debt', 'Долги']] : []),
   ];
   const active = [];
   if (f.category) active.push(`Категория: ${x.cat.get(f.category)?.name || f.category}`);
@@ -461,10 +475,10 @@ function renderEnv() {
       const single = envs.length === 1 && envs[0].id === C.defaultEnvelope(S.config, a.id);
       const g = single ? C.goalStatus(envs[0], R.budget[envs[0].id] || 0) : null;
       return `<section class="card">
-        <div class="acc-h"><h3>${esc(withIco(a))}</h3><span class="acc-v">${fmt(R.money[a.id] || 0)}</span>
+        <div class="acc-h"><h3>${esc(withIco(a))}</h3><span class="acc-v">${fmtA(R.money[a.id] || 0, a.id)}${isForeign(a.id) && S.rates?.[C.accCur(S.config, a.id)] ? `<small class="muted"> ≈ ${fmt((R.money[a.id] || 0) * S.rates[C.accCur(S.config, a.id)])}</small>` : ''}</span>
           <span class="acc-tools"><button class="icon-btn sm" data-act="cfg-edit" data-kind="acc" data-id="${esc(a.id)}" aria-label="Изменить счёт" title="Изменить счёт">${I('edit')}</button>${single ? `<button class="icon-btn sm" data-act="cfg-edit" data-kind="env" data-id="${esc(envs[0].id)}" aria-label="Цель и лимит" title="Цель и лимит">${I('target')}</button>` : `<button class="icon-btn sm" data-act="cfg-new" data-kind="env" data-sub="${esc(a.id)}" aria-label="Добавить конверт" title="Добавить конверт">${I('plus')}</button>`}</span></div>
         ${single ? (g ? `<button class="env solo" data-act="env" data-id="${esc(envs[0].id)}"><span class="prog"><span class="prog-fill" data-w="${(g.pct * 100).toFixed(1)}"></span></span>
-            <span class="env-sub">из ${fmt(g.target)}${g.perPeriod ? ` · ${fmt(g.perPeriod)} в период` : ''}</span>${goalLine(envs[0])}</button>` : '')
+            <span class="env-sub">из ${fmtA(g.target, a.id)}${g.perPeriod ? ` · ${fmtA(g.perPeriod, a.id)} в период` : ''}</span>${goalLine(envs[0])}</button>` : '')
           : envRows(envs, R, st, true)}
         ${ic ? interestLine(a, ic) : ''}
       </section>`;
@@ -535,6 +549,7 @@ function renderSettings() {
     <button class="btn" data-act="refresh">Обновить данные</button>
     <button class="btn" data-act="backup">Резервная копия (JSON)</button>
     <button class="btn" data-act="paste-tx">Вставить операции</button>
+    <button class="btn" data-act="nav" data-view="log">Журнал изменений</button>
   </section>
   <section class="card">
     <h3>Тема</h3>
@@ -577,7 +592,7 @@ function envOptions(sel, accId) {
 
 function drawSheet() {
   const { orig, cur: t } = sheetState;
-  const types = [['expense', 'Расход'], ['income', 'Доход'], ['transfer', 'Перевод'], ['alloc', 'Конверт']];
+  const types = [['expense', 'Расход'], ['income', 'Доход'], ['transfer', 'Перевод'], ['alloc', 'Конверт'], ['debt', 'Долг']];
   const kind = t.type === 'income' ? 'in' : 'out';
   const cats = S.config.categories.filter((c) => c.kind === kind && (!c.archived || c.id === t.category));
   const isAdjust = t.type === 'adjust';
@@ -591,7 +606,7 @@ function drawSheet() {
       <label>Кредит<select name="loan">${activeLoans().map((l) => `<option value="${l.id}" ${t.loan === l.id ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label>
       <label>Платёж<select name="prepay"><option value="">по графику</option><option value="term" ${t.prepay === 'term' ? 'selected' : ''}>досрочно: срок</option><option value="payment" ${t.prepay === 'payment' ? 'selected' : ''}>досрочно: платёж</option></select></label>
     </div>` : ''}
-    <label>Счёт<select name="account">${accOptions(t.account)}</select></label>`;
+    <label>Счёт<select name="account" ${C.isMulti(S.config) ? 'data-redraw' : ''}>${accOptions(t.account)}</select></label>`;
   } else if (t.type === 'transfer') {
     const from = t.account || defAcc();
     const to = t.to && t.to !== from ? t.to : S.config.accounts.find((a) => a.id !== from && !a.archived).id;
@@ -609,8 +624,38 @@ function drawSheet() {
     fields = `
     <label>Из конверта<select name="envelope">${envOptions(t.envelope || C.defaultEnvelope(S.config, S.config.accounts[0].id))}</select></label>
     <label><span class="lt">В конверт ${H('Деньги не двигаются — меняется только разметка бюджета.')}</span><select name="to_envelope">${envOptions(t.to_envelope)}</select></label>`;
+  } else if (t.type === 'debt') {
+    const debts = (S.config.debts || []).filter((d) => !d.archived || d.id === t.debt);
+    const dir = t.dir || 'give';
+    fields = `
+    <div class="seg seg2">
+      <button type="button" class="${dir === 'give' ? 'on' : ''}" data-act="tdir" data-k="give">Отдал</button>
+      <button type="button" class="${dir === 'take' ? 'on' : ''}" data-act="tdir" data-k="take">Получил</button>
+    </div>
+    <p class="muted small center">${dir === 'give' ? 'Дал в долг или вернул свой долг' : 'Взял в долг или мне вернули'} ${H('Долг — не трата и не доход: деньги уходят со счёта или приходят на него, но в отчёты по тратам и доходам не попадают.')}</p>
+    <div class="row2">
+      <label>Кто<select name="debt" data-redraw>${debts.map((d) => `<option value="${d.id}" ${t.debt === d.id ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}<option value="+" ${!debts.length || t.debt === '+' ? 'selected' : ''}>+ новый человек</option></select></label>
+      <label>Счёт<select name="account" ${C.isMulti(S.config) ? 'data-redraw' : ''}>${accOptions(t.account)}</select></label>
+    </div>
+    ${!debts.length || t.debt === '+' ? `<label>Имя<input name="debt_new" value="${esc(t.debt_new || '')}" maxlength="40" placeholder="Петя"></label>` : ''}`;
   } else if (isAdjust) {
     fields = `<label><span class="lt">Счёт ${H('Корректировка: плюс или минус к остатку счёта.')}</span><select name="account">${accOptions(t.account)}</select></label>`;
+  }
+  // валютный счёт: курс; перевод между валютами: сколько пришло
+  const accX = t.type === 'alloc' ? null : t.account || defAcc();
+  if (accX && isForeign(accX) && t.type !== 'transfer') {
+    fields += `<label><span class="lt">Курс, ₽ за 1 ${C.accCur(S.config, accX)} ${H('Курс ЦБ на дату подставляется сам, можно поправить.')}</span><input name="rate" inputmode="decimal" value="${esc(t.rate ?? '')}" placeholder="${esc(S.rates?.[C.accCur(S.config, accX)] ?? '')}" data-rate-for="${esc(C.accCur(S.config, accX))}"></label>`;
+  }
+  if (t.type === 'transfer') {
+    const from = t.account || defAcc();
+    const to = t.to && t.to !== from ? t.to : S.config.accounts.find((a) => a.id !== from && !a.archived)?.id;
+    if (C.accCur(S.config, from) !== C.accCur(S.config, to)) {
+      fields += `<label><span class="lt">Пришло, ${C.CUR_SYM[C.accCur(S.config, to)] || C.accCur(S.config, to)} ${H('Перевод между счетами в разных валютах: сумма выше — в валюте счёта «Откуда», здесь — сколько пришло на счёт «Куда».')}</span><input name="to_amount" inputmode="decimal" value="${esc(t.to_amount ?? '')}" required></label>`;
+      if (isForeign(from) || isForeign(to)) {
+        const fc = isForeign(from) ? C.accCur(S.config, from) : C.accCur(S.config, to);
+        fields += `<input type="hidden" name="rate" value="${esc(t.rate ?? '')}" data-rate-for="${esc(fc)}">`;
+      }
+    }
   }
 
   openSheet(`
@@ -637,6 +682,63 @@ function drawSheet() {
     </div>
   </form>`);
   if (!orig) setTimeout(() => $('.amount')?.focus(), 250);
+  fillRate();
+}
+
+// ---------- курсы ЦБ ----------
+// Источник — зеркало официальных курсов ЦБ РФ с разрешённым доступом из браузера (cbr-xml-daily.ru).
+// Туда уходит только дата запроса; данные учёта никуда не отправляются.
+const RATE_URL = 'https://www.cbr-xml-daily.ru';
+const rateCache = new Map();
+async function cbrRates(date) {
+  const key = date || 'latest';
+  if (rateCache.has(key)) return rateCache.get(key);
+  const get = async (url) => {
+    const r = await fetch(url, { cache: 'force-cache', referrerPolicy: 'no-referrer', credentials: 'omit' });
+    return r.ok ? r.json() : null;
+  };
+  let j = null;
+  if (!date || date >= C.today()) j = await get(`${RATE_URL}/daily_json.js`);
+  else {
+    // в выходные и праздники файла нет — берём ближайший рабочий день раньше
+    for (let i = 0; i < 8 && !j; i++) {
+      const d = C.addDays(date, -i);
+      j = await get(`${RATE_URL}/archive/${d.slice(0, 4)}/${d.slice(5, 7)}/${d.slice(8, 10)}/daily_json.js`);
+    }
+  }
+  const out = j ? Object.fromEntries(Object.entries(j.Valute || {}).map(([k, v]) => [k, Math.round((v.Value / v.Nominal) * 10000) / 10000])) : null;
+  rateCache.set(key, out);
+  return out;
+}
+
+async function loadRates() {
+  if (!C.isMulti(S.config)) return;
+  try {
+    const cached = JSON.parse(localStorage.getItem('pocket.rates') || 'null');
+    if (cached) S.rates = cached.rates;
+    if (!cached || cached.date !== C.today()) {
+      const r = await cbrRates();
+      if (r) {
+        S.rates = r;
+        localStorage.setItem('pocket.rates', JSON.stringify({ date: C.today(), rates: r }));
+      }
+    }
+  } catch (e) {
+    console.warn('курсы', e);
+  }
+}
+
+async function fillRate() {
+  const inp = $('form.txform [data-rate-for]');
+  if (!inp || inp.value) return;
+  const cur = inp.dataset.rateFor;
+  const date = $('form.txform [name=date]')?.value || C.today();
+  try {
+    const r = await cbrRates(date);
+    if (r?.[cur] && !inp.value && document.body.contains(inp)) inp.value = String(r[cur]);
+  } catch {
+    /* нет сети — курс введут руками */
+  }
 }
 
 function readSheet() {
@@ -650,8 +752,16 @@ function readSheet() {
   if (t.type === 'adjust') t.delta = amt;
   else t.amount = amt === undefined || Number.isNaN(amt) ? (raw ? NaN : undefined) : Math.abs(amt);
   t._raw = raw;
-  for (const k of ['account', 'to', 'envelope', 'to_envelope', 'category', 'loan', 'prepay']) {
+  for (const k of ['account', 'to', 'envelope', 'to_envelope', 'category', 'loan', 'prepay', 'debt', 'debt_new']) {
     if (fd.has(k)) t[k] = fd.get(k) || undefined;
+  }
+  if (t.type === 'debt') t.dir ||= 'give';
+  for (const k of ['rate', 'to_amount']) {
+    if (!fd.has(k)) delete t[k];
+    else {
+      const v = parseAmount(fd.get(k));
+      t[k] = Number.isFinite(v) && v > 0 ? v : undefined;
+    }
   }
   if (!isLoanCat(t.category)) {
     delete t.loan;
@@ -680,11 +790,14 @@ function cleanTx(t) {
     transfer: ['account', 'to', 'envelope', 'to_envelope', 'budget', 'tags'],
     alloc: ['envelope', 'to_envelope'],
     adjust: ['account', 'delta', 'envelope'],
+    debt: ['account', 'debt', 'dir', 'envelope', 'tags'],
   }[t.type];
   delete t._raw;
   const out = { id: t.id, date: t.date, type: t.type };
   if (t.type !== 'adjust') out.amount = t.amount;
   for (const k of keep) if (t[k] !== undefined && t[k] !== '') out[k] = t[k];
+  if (t.rate && t.type !== 'alloc') out.rate = t.rate;
+  if (t.type === 'transfer' && t.to_amount) out.to_amount = t.to_amount;
   // конверт расхода берём из категории; явный оставляем только если его поставил помощник
   if ((t.type === 'expense' || t.type === 'income') && sheetState?.orig?.envelope === undefined) delete out.envelope;
   if (t.type === 'transfer' && t.budget === false) {
@@ -702,6 +815,8 @@ function checkTx(t) {
   if ((t.type === 'expense' || t.type === 'income') && !t.category) return 'Выберите категорию';
   if (t.type === 'transfer' && t.account === t.to) return 'Счета должны отличаться';
   if (t.type === 'alloc' && t.envelope === t.to_envelope) return 'Конверты должны отличаться';
+  if (t.type === 'debt' && (!t.debt || (t.debt === '+' && !(t.debt_new || '').trim()))) return 'Укажите, кто';
+  if (t.type === 'transfer' && C.accCur(S.config, t.account) !== C.accCur(S.config, t.to) && !(t.to_amount > 0)) return 'Укажите, сколько пришло';
   if (!/^\d{4}-\d{2}-\d{2}$/.test(t.date)) return 'Неверная дата';
   return '';
 }
@@ -786,6 +901,11 @@ function onClick(e) {
   }
   if (act.startsWith('cfg-')) return cfgAction(act, b);
   if (act === 'loan' || act.startsWith('loan-')) return loanAction(act, b);
+  if (act === 'debt-open') return debtSheet(b.dataset.id);
+  if (act === 'log-open') return logSheet(b.dataset.sha);
+  if (act === 'log-more') return mountLog(true);
+  if (act === 'log-revert') return logRevert(b);
+  if (act === 'debt-op') return txSheet(null, { type: 'debt', debt: b.dataset.id, dir: b.dataset.k });
   if (act === 'plan' || act.startsWith('plan-')) return planAction(act, b);
   if (act.startsWith('rec-') || act === 'upc-pay') return recAction(act, b);
   if (['sel', 'sel-mode', 'sel-all', 'bulk-cat', 'bulk-tag', 'bulk-del'].includes(act)) return selAction(act, b);
@@ -808,6 +928,11 @@ function onClick(e) {
       sheetState.cur.type = b.dataset.k;
       if (b.dataset.k !== 'expense' && b.dataset.k !== 'income') delete sheetState.cur.category;
       else if (sheetState.cur.category && !S.config.categories.find((c) => c.id === sheetState.cur.category && c.kind === (b.dataset.k === 'income' ? 'in' : 'out'))) delete sheetState.cur.category;
+      drawSheet();
+      break;
+    case 'tdir':
+      readSheetSafe();
+      sheetState.cur.dir = b.dataset.k;
       drawSheet();
       break;
     case 'sheet-close':
@@ -1020,6 +1145,15 @@ async function onSubmit(e) {
 
   if (kind === 'paste') return pasteSubmit(f, fd);
   if (kind === 'sched') return schedSubmit(f, fd);
+  if (kind === 'debt') {
+    const id = f.dataset.id;
+    const start = parseAmount(fd.get('start') || '0');
+    return busy(async () => {
+      await saveConfig((d) => ({ ...d, debts: (d.debts || []).map((x) => (x.id === id ? { ...x, name: fd.get('name').trim(), start: Number.isFinite(start) && start ? start : undefined, note: (fd.get('note') || '').trim() || undefined, archived: fd.get('archived') ? true : undefined } : x)) }), `долги: ${fd.get('name')}`);
+      closeSheet();
+      rerender();
+    });
+  }
 
   if (kind === 'setup') {
     if (fd.get('pin') !== fd.get('pin2')) return showSetup('PIN не совпадает');
@@ -1121,6 +1255,12 @@ async function onSubmit(e) {
     const clean = cleanTx(t);
     if (t.a_ts) clean.a_ts = t.a_ts;
     busy(async () => {
+      if (clean.type === 'debt' && clean.debt === '+') {
+        const name = t.debt_new.trim();
+        const id = slug(name, new Set((S.config.debts || []).map((d) => d.id)));
+        await saveConfig((d) => ({ ...d, debts: [...(d.debts || []), { id, name }] }), `долги: ${name}`);
+        clean.debt = id;
+      }
       await saveTx(clean, orig);
       closeSheet();
       toast(orig ? 'Сохранено' : 'Добавлено');
@@ -1288,7 +1428,7 @@ function renderCfgAcc() {
   const R = C.compute(S.config, allTx());
   const act = S.config.accounts.filter((a) => !a.archived), arch = S.config.accounts.filter((a) => a.archived);
   return `${back}<section class="card"><div class="h3row"><h3>Счета</h3><button class="btn link" data-act="cfg-new" data-kind="acc">+ Счёт</button></div>
-    ${act.map((a) => cfgRow('acc', a, `${KIND_NAMES[a.kind] || a.kind}${a.rate ? ` · ${a.rate}%` : ''} · ${fmt(R.money[a.id] || 0)}`)).join('')}
+    ${act.map((a) => cfgRow('acc', a, `${KIND_NAMES[a.kind] || a.kind}${a.currency && a.currency !== C.baseCur(S.config) ? ` · ${a.currency}` : ''}${a.rate ? ` · ${a.rate}%` : ''} · ${fmtA(R.money[a.id] || 0, a.id)}`)).join('')}
     ${arch.length ? `<details><summary class="muted small">Архив (${arch.length})</summary>${arch.map((a) => cfgRow('acc', a, 'в архиве')).join('')}</details>` : ''}
   </section>`;
 }
@@ -1350,7 +1490,10 @@ function cfgSheet(kind, id, sub, override) {
     body = `
       <div class="row-ico"><label>Иконка<input name="icon" value="${esc(item.icon || '')}" maxlength="8" placeholder="🙂"></label>
       <label>Название<input name="name" value="${esc(item.name || '')}" required maxlength="40"></label></div>
-      <label>Вид<select name="kind">${Object.entries(KIND_NAMES).map(([k, n]) => `<option value="${k}" ${item.kind === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+      <div class="row2">
+        <label>Вид<select name="kind">${Object.entries(KIND_NAMES).map(([k, n]) => `<option value="${k}" ${item.kind === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+        <label><span class="lt">Валюта ${H('Суммы операций счёта — в его валюте. Для отчётов и итога переводятся в рубли по курсу ЦБ на дату операции. Курс подставляется сам.')}</span><select name="currency">${Object.keys(C.CUR_SYM).map((k) => `<option value="${k}" ${(item.currency || C.baseCur(S.config)) === k ? 'selected' : ''}>${k}</option>`).join('')}</select></label>
+      </div>
       <fieldset class="intr ${item.accrual ? 'open' : ''}"><legend>Проценты</legend>
         <label><span class="lt">Начисление ${H('Ежедневный остаток — процент на остаток каждого дня. Минимальный — на наименьший остаток за период между выплатами: снятие уменьшает базу на весь период.')}</span><select name="accrual" data-acc-redraw>${Object.entries(ACCRUAL_NAMES).map(([k, n]) => `<option value="${k}" ${(item.accrual || '') === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
         ${item.accrual ? `<div class="intr-body">
@@ -1416,6 +1559,7 @@ async function submitCfg(f) {
     opt('note', (fd.get('note') || '').trim());
   } else {
     patch.kind = fd.get('kind');
+    if (fd.has('currency')) opt('currency', fd.get('currency') === C.baseCur(S.config) ? undefined : fd.get('currency'));
     if (fd.has('rate')) opt('rate', num(fd.get('rate')));
     opt('accrual', fd.get('accrual'));
     opt('payout', fd.get('accrual') ? fd.get('payout') : undefined);
@@ -1551,6 +1695,7 @@ function renderLoans() {
   const debt = calcs.reduce((s, [, c]) => s + c.balance, 0);
   const monthly = calcs.reduce((s, [, c]) => s + (c.balance > 0 ? c.payment : 0), 0);
   return `
+  <h2 class="sect">Кредиты</h2>
   ${act.length > 1 ? `<div class="tiles two"><div class="tile"><span>Всего долгов</span><b>${fmt(debt)}</b></div><div class="tile"><span>Платежи в месяц</span><b>${fmt(monthly)}</b></div></div>` : ''}
   ${calcs.map(([l, c]) => {
     const start = l.principal || l.anchor.balance;
@@ -1569,7 +1714,42 @@ function renderLoans() {
     </button>`;
   }).join('') || '<p class="muted center">Кредитов нет.</p>'}
   <div class="toolbar"><button class="btn" data-act="loan-new">+ Добавить кредит</button></div>
+  ${peopleCard(tx)}
   ${loans.some((l) => l.archived) ? `<details class="card"><summary>Архив</summary>${loans.filter((l) => l.archived).map((l) => `<button class="cfg-link" data-act="loan" data-id="${esc(l.id)}"><span>${esc(l.name)}</span><span class="muted small">${esc(l.bank || '')}</span><span class="chev">›</span></button>`).join('')}</details>` : ''}`;
+}
+
+// ---------- долги людей ----------
+function peopleCard(tx) {
+  const ds = C.debtStatus(S.config, C.toBase(S.config, tx, S.rates));
+  const list = ds.list.filter((d) => !d.archived || Math.abs(d.balance) >= 0.01);
+  return `<section class="card">
+    <h3>Люди ${H('Кто кому сколько должен. Долги не попадают в траты и доходы. «Отдал» — дал в долг или вернул свой, «Получил» — взял в долг или вернули мне.')}</h3>
+    ${ds.owedToMe || ds.iOwe ? `<div class="tiles two"><div class="tile"><span>Мне должны</span><b class="${ds.owedToMe ? 'pos' : ''}">${fmt(ds.owedToMe)}</b></div><div class="tile"><span>Я должен</span><b class="${ds.iOwe ? 'neg' : ''}">${fmt(ds.iOwe)}</b></div></div>` : ''}
+    ${list.map((d) => `<button class="cfg-link" data-act="debt-open" data-id="${esc(d.id)}"><span>${esc(d.name)}</span><span class="${d.balance > 0 ? 'pos' : d.balance < 0 ? 'neg' : 'muted'}">${Math.abs(d.balance) < 0.01 ? 'в расчёте' : d.balance > 0 ? `должен мне ${fmt(d.balance)}` : `я должен ${fmt(-d.balance)}`}</span><span class="chev">›</span></button>`).join('') || '<p class="muted small">Долгов нет.</p>'}
+    <div class="toolbar"><button class="btn" data-act="add" data-type="debt">+ Долг</button></div>
+  </section>`;
+}
+
+function debtSheet(id) {
+  const ds = C.debtStatus(S.config, C.toBase(S.config, allTx(), S.rates));
+  const d = ds.list.find((x) => x.id === id);
+  if (!d) return;
+  openSheet(`<form data-form="debt" data-id="${esc(id)}" class="cfgform" autocomplete="off">
+    <div class="sheet-h"><b>${esc(d.name)}</b><button type="button" class="btn link" data-act="sheet-close">Закрыть</button></div>
+    <p class="big-line ${d.balance > 0 ? 'pos' : d.balance < 0 ? 'neg' : ''}">${Math.abs(d.balance) < 0.01 ? 'В расчёте' : d.balance > 0 ? `Должен мне ${fmt(d.balance)}` : `Я должен ${fmt(-d.balance)}`}</p>
+    <div class="toolbar">
+      <button type="button" class="btn" data-act="debt-op" data-id="${esc(id)}" data-k="give">Отдал</button>
+      <button type="button" class="btn" data-act="debt-op" data-id="${esc(id)}" data-k="take">Получил</button>
+    </div>
+    ${d.ops.length ? `<div class="list">${[...d.ops].reverse().map((t) => txRow(t, { date: true })).join('')}</div>` : ''}
+    <details><summary class="muted small">Изменить</summary>
+      <label>Имя<input name="name" value="${esc(d.name)}" maxlength="40" required></label>
+      <label><span class="lt">Долг до начала учёта, ₽ ${H('Плюс — мне должны, минус — я должен. Если долг возник уже в учёте, оставьте 0.')}</span><input name="start" inputmode="decimal" value="${esc(d.start ?? '')}" placeholder="0"></label>
+      <label>Заметка<input name="note" value="${esc(d.note || '')}" maxlength="200"></label>
+      <label class="check"><input type="checkbox" name="archived" ${d.archived ? 'checked' : ''}> В архив</label>
+      <div class="sheet-actions"><button class="btn primary grow" type="submit">Сохранить</button></div>
+    </details>
+  </form>`);
 }
 
 const M_IN = ['январе', 'феврале', 'марте', 'апреле', 'мае', 'июне', 'июле', 'августе', 'сентябре', 'октябре', 'ноябре', 'декабре'];
@@ -1587,7 +1767,7 @@ function renderLoan() {
   const cs = S.calc[l.id] || { extra: '', amount: '', date: C.addDays(C.today(), 1), mode: l.prepay_mode || 'term' };
   S.calc[l.id] = cs;
   return `
-  <button class="btn link back" data-act="nav" data-view="loans">← Кредиты</button>
+  <button class="btn link back" data-act="nav" data-view="loans">← Долги</button>
   <section class="hero">
     <div class="label">${esc(l.name)}${l.bank ? ` · ${esc(l.bank)}` : ''} · остаток долга</div>
     <div class="big"><span data-count="${c.balance}">${fmt(c.balance)}</span></div>
@@ -1808,7 +1988,7 @@ function loanAction(act, b) {
 // ================= Аналитика =================
 
 function anTx() {
-  return allTx().filter((t) => {
+  return C.toBase(S.config, allTx(), S.rates).filter((t) => {
     if (t.prepay && !S.withPrepay) return false;
     if (S.repAcc && t.account !== S.repAcc) return false;
     if (S.repEnv && (t.type !== 'expense' || C.envelopeForExpense(S.config, t) !== S.repEnv)) return false;
@@ -2526,10 +2706,11 @@ function exportXlsx() {
   const typeName = { expense: 'Расход', income: 'Доход', transfer: 'Перевод', alloc: 'Распределение', adjust: 'Корректировка' };
   const ops = [['Дата', 'Тип', 'Сумма', 'Категория', 'Счёт', 'Куда', 'Конверт', 'Комментарий', 'Теги'],
     ...tx.map((t) => [t.date, typeName[t.type], t.type === 'expense' ? -t.amount : t.type === 'adjust' ? t.delta : t.amount, x.cat.get(t.category)?.name || '', x.acc.get(t.account)?.name || '', x.acc.get(t.to)?.name || x.env.get(t.to_envelope)?.name || '', x.env.get(t.type === 'expense' ? C.envelopeForExpense(S.config, t) : t.envelope)?.name || '', t.note || '', (t.tags || []).map((g) => '#' + g).join(' ')])];
-  const tot = C.totals(allTx(), from, to);
-  const cats = [['Категория', 'Сумма', 'Доля, %', 'Прошлый период'], ...C.categoryCompare(S.config, allTx(), from, to).map((c) => [c.name, c.value, tot.expense ? Math.round((c.value / tot.expense) * 1000) / 10 : 0, c.prev])];
+  const bt = C.toBase(S.config, allTx(), S.rates);
+  const tot = C.totals(bt, from, to);
+  const cats = [['Категория', 'Сумма', 'Доля, %', 'Прошлый период'], ...C.categoryCompare(S.config, bt, from, to).map((c) => [c.name, c.value, tot.expense ? Math.round((c.value / tot.expense) * 1000) / 10 : 0, c.prev])];
   const months = C.monthsInRange(from, to);
-  const inc = C.byMonth(allTx(), months, (t) => t.type === 'income'), exp = C.byMonth(allTx(), months);
+  const inc = C.byMonth(bt, months, (t) => t.type === 'income'), exp = C.byMonth(bt, months);
   const bym = [['Месяц', 'Доходы', 'Расходы', 'Итог'], ...months.map((m, i) => [m, inc[i].value, exp[i].value, Math.round((inc[i].value - exp[i].value) * 100) / 100])];
   const R = C.compute(S.config, allTx());
   const env = [['Счёт', 'Конверт', 'Остаток'], ...S.config.accounts.flatMap((a) => [[a.name, '', R.money[a.id] || 0], ...[...x.env.values()].filter((e) => e.account === a.id && (R.budget[e.id] || 0) !== 0).map((e) => ['', e.name, R.budget[e.id]])])];
@@ -2639,6 +2820,189 @@ async function initRepo(fd) {
     }
   }
   await S.repo.putJSON('data/config.json', tpl, undefined, 'init: стартовая структура');
+}
+
+// ================= Журнал изменений =================
+// История = коммиты репозитория. Для каждого коммита — что поменялось в данных, и откат этих изменений.
+const LOG = { list: [], page: 0, done: false, cache: new Map() };
+
+function logSource(msg) {
+  if (/^app:/.test(msg)) return ['Приложение', 'app'];
+  if (/^(agent|dot):/.test(msg)) return ['Голосовой ввод', 'agent'];
+  if (/^init:/.test(msg)) return ['Первый запуск', 'init'];
+  return ['Ассистент или вручную', 'other'];
+}
+
+function renderLog() {
+  return `<button class="btn link back" data-act="nav" data-view="set">← Настройки</button>
+  <section class="card"><h3>Журнал изменений ${H('Каждая запись — сохранение в репозитории: кто, когда и что поменял. Любое изменение данных можно отменить: откат возвращает только его, более поздние правки не трогает.')}</h3><div id="log-list"><div class="skel"><i></i><i></i><i></i></div></div></section>`;
+}
+
+async function mountLog(more = false) {
+  if (!more) Object.assign(LOG, { list: [], page: 0, done: false });
+  try {
+    const r = (await S.repo.commits({ page: LOG.page + 1 })) || [];
+    LOG.page++;
+    LOG.list.push(...r);
+    if (r.length < 20) LOG.done = true;
+  } catch (e) {
+    return fail(e);
+  }
+  const box = $('#log-list');
+  if (!box) return;
+  let day = '';
+  box.innerHTML = LOG.list.map((c) => {
+    const msg = c.commit.message.split('\n')[0];
+    const [src, cls] = logSource(msg);
+    const dt = new Date(c.commit.author?.date || c.commit.committer?.date);
+    const d = dt.toLocaleDateString('sv');
+    const head = d !== day ? `<div class="log-day">${C.fmtDate(d)} ${d.slice(0, 4)}</div>` : '';
+    day = d;
+    return `${head}<button class="log-row" data-act="log-open" data-sha="${esc(c.sha)}"><span class="log-t">${dt.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}</span><span class="log-m">${esc(msg.replace(/^(app|agent|dot|init):\s*/, ''))}</span><span class="log-s s-${cls}">${src}</span></button>`;
+  }).join('') + (LOG.done ? '' : '<button class="btn link" data-act="log-more">Ещё</button>');
+}
+
+const LIST_KEYS = ['accounts', 'envelopes', 'categories', 'loans', 'recurring', 'rules', 'templates', 'debts'];
+const LIST_NAMES = { accounts: 'Счёт', envelopes: 'Конверт', categories: 'Категория', loans: 'Кредит', recurring: 'Регулярный платёж', rules: 'Правило', templates: 'Шаблон', debts: 'Человек' };
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const keyOf = (x, i) => x?.id ?? x?.match ?? `#${i}`;
+
+// Разница двух массивов записей по id: [{op: add|del|mod, before, after, fields}]
+function diffById(a = [], b = []) {
+  const A = new Map(a.map((x, i) => [keyOf(x, i), x])), B = new Map(b.map((x, i) => [keyOf(x, i), x]));
+  const out = [];
+  for (const [k, x] of B) if (!A.has(k)) out.push({ op: 'add', key: k, after: x });
+  for (const [k, x] of A) if (!B.has(k)) out.push({ op: 'del', key: k, before: x });
+  for (const [k, x] of B) {
+    const y = A.get(k);
+    if (y && !same(x, y)) out.push({ op: 'mod', key: k, before: y, after: x, fields: [...new Set([...Object.keys(x), ...Object.keys(y)])].filter((f) => !same(x[f], y[f]) && f !== 'ts') });
+  }
+  return out;
+}
+
+async function logDetails(sha) {
+  if (LOG.cache.has(sha)) return LOG.cache.get(sha);
+  const c = await S.repo.commit(sha);
+  const parent = c.parents?.[0]?.sha;
+  const files = [];
+  for (const f of c.files || []) {
+    const path = f.filename;
+    if (!path.endsWith('.json') || !/^(data|plans)\//.test(path)) {
+      files.push({ path, other: true, status: f.status });
+      continue;
+    }
+    const [bf, af] = await Promise.all([parent && f.status !== 'added' ? S.repo.getJSON(path, parent) : null, f.status !== 'removed' ? S.repo.getJSON(path, sha) : null]);
+    const before = bf?.data ?? null, after = af?.data ?? null;
+    let changes = [];
+    if (path.startsWith('data/tx/')) changes = diffById(before?.tx, after?.tx).map((d) => ({ ...d, list: 'tx' }));
+    else if (path === 'data/config.json') {
+      for (const k of new Set([...Object.keys(before || {}), ...Object.keys(after || {})])) {
+        if (same(before?.[k], after?.[k])) continue;
+        if (LIST_KEYS.includes(k)) changes.push(...diffById(before?.[k], after?.[k]).map((d) => ({ ...d, list: k })));
+        else changes.push({ op: 'set', list: k, before: before?.[k], after: after?.[k] });
+      }
+    } else changes = [{ op: 'file', list: 'plan', before, after }];
+    files.push({ path, before, after, changes });
+  }
+  const res = { c, files };
+  LOG.cache.set(sha, res);
+  return res;
+}
+
+function changeLine(ch) {
+  const sign = { add: '＋', del: '−', mod: '✎', set: '✎', file: '✎' }[ch.op];
+  if (ch.list === 'tx') {
+    const t = ch.after || ch.before;
+    const what = `${C.fmtDate(t.date)} · ${txTitle(t)} · ${t.amount !== undefined ? (t.account ? fmtA(t.amount, t.account) : fmt(t.amount)) : fmt(t.delta)}`;
+    return `<li class="ch-${ch.op}">${sign} ${esc(what)}${ch.op === 'mod' ? ` <span class="muted">(${esc(ch.fields.join(', '))})</span>` : ''}</li>`;
+  }
+  if (ch.list === 'plan') return `<li class="ch-mod">${sign} план распределения</li>`;
+  if (ch.op === 'set') return `<li class="ch-mod">${sign} настройка «${esc(ch.list)}»</li>`;
+  const x = ch.after || ch.before;
+  return `<li class="ch-${ch.op}">${sign} ${LIST_NAMES[ch.list] || ch.list}: ${esc(x?.name || x?.match || ch.key)}${ch.op === 'mod' ? ` <span class="muted">(${esc(ch.fields.join(', '))})</span>` : ''}</li>`;
+}
+
+async function logSheet(sha) {
+  openSheet('<div class="cfgform"><div class="skel"><i></i><i></i></div></div>');
+  let d;
+  try {
+    d = await logDetails(sha);
+  } catch (e) {
+    closeSheet();
+    return fail(e);
+  }
+  const msg = d.c.commit.message.split('\n')[0];
+  const [src] = logSource(msg);
+  const canRevert = d.files.some((f) => f.changes?.some((ch) => ch.list !== 'plan'));
+  const dt = new Date(d.c.commit.author?.date);
+  openSheet(`<div class="cfgform">
+    <div class="sheet-h"><b>${esc(msg.replace(/^(app|agent|dot|init):\s*/, ''))}</b><button type="button" class="btn link" data-act="sheet-close">Закрыть</button></div>
+    <p class="muted small">${src} · ${C.fmtDate(dt.toLocaleDateString('sv'))} ${dt.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })} · ${esc(d.c.sha.slice(0, 7))}</p>
+    ${d.files.map((f) => `<div class="log-file"><b>${esc(f.path)}</b>${f.other ? '<p class="muted small">файл изменён</p>' : `<ul class="changes">${f.changes.map(changeLine).join('') || '<li class="muted">без изменений в данных</li>'}</ul>`}</div>`).join('')}
+    ${canRevert ? `<div class="sheet-actions"><button class="btn danger grow" data-act="log-revert" data-sha="${esc(sha)}">Отменить это изменение</button></div>` : ''}
+  </div>`);
+}
+
+// Обратное изменение к текущим данным: только там, где запись не трогали после этого коммита.
+function invertList(cur = [], changes) {
+  let out = [...cur], skipped = 0;
+  const idx = (k) => out.findIndex((x, i) => keyOf(x, i) === k);
+  for (const ch of changes) {
+    const i = idx(ch.key);
+    if (ch.op === 'add') {
+      if (i >= 0 && same(out[i], ch.after)) out.splice(i, 1);
+      else skipped++;
+    } else if (ch.op === 'del') {
+      if (i < 0) out.push(ch.before);
+      else skipped++;
+    } else if (ch.op === 'mod') {
+      if (i >= 0 && same(out[i], ch.after)) out[i] = ch.before;
+      else skipped++;
+    }
+  }
+  return { out, skipped };
+}
+
+async function logRevert(b) {
+  if (!confirmDel(b)) return;
+  const d = LOG.cache.get(b.dataset.sha);
+  if (!d) return;
+  const msg = d.c.commit.message.split('\n')[0];
+  let skipped = 0;
+  await busy(async () => {
+    for (const f of d.files) {
+      if (!f.changes?.length || f.changes[0].list === 'plan') continue;
+      if (f.path.startsWith('data/tx/')) {
+        const ym = f.path.slice(8, 15);
+        const r = await S.repo.mutateJSON(f.path, (cur) => {
+          const inv = invertList(cur.tx, f.changes);
+          skipped += inv.skipped;
+          return { ...cur, tx: C.sortTx(inv.out) };
+        }, `app: откат — ${msg}`, { month: ym, tx: [] });
+        S.months[ym] = { sha: r.sha, tx: r.data.tx };
+      } else if (f.path === 'data/config.json') {
+        await saveConfig((cur) => {
+          const next = { ...cur };
+          for (const k of new Set(f.changes.map((ch) => ch.list))) {
+            const chs = f.changes.filter((ch) => ch.list === k);
+            if (chs[0].op === 'set') {
+              if (same(cur[k], chs[0].after)) next[k] = chs[0].before;
+              else skipped++;
+            } else {
+              const inv = invertList(cur[k], chs);
+              skipped += inv.skipped;
+              next[k] = inv.out;
+            }
+          }
+          return next;
+        }, `откат — ${msg}`);
+      }
+    }
+    closeSheet();
+    LOG.cache.clear();
+    toast(skipped ? `Отменено. Не тронуто записей, изменённых позже: ${skipped}` : 'Изменение отменено');
+    go('log');
+  });
 }
 
 // ================= График банка =================
@@ -2777,7 +3141,7 @@ function readAccForm(f) {
   const id = f.dataset.id || null;
   const base = S.config.accounts.find((a) => a.id === id) || {};
   const over = { ...base };
-  for (const k of ['name', 'kind', 'rate', 'accrual', 'payout', 'payout_day', 'interest_from', 'note', 'icon', 'tier_basis']) if (fd.has(k)) over[k] = fd.get(k);
+  for (const k of ['name', 'kind', 'rate', 'accrual', 'payout', 'payout_day', 'interest_from', 'note', 'icon', 'tier_basis', 'currency']) if (fd.has(k)) over[k] = fd.get(k);
   if (fd.has('interest_mode')) over.interest_mode = fd.get('interest_mode');
   over.tiered = !!fd.get('tiered');
   const froms = fd.getAll('tier_from'), rates = fd.getAll('tier_rate');

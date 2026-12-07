@@ -9,7 +9,42 @@
 //  - Деньги счёта и сумма его конвертов могут разойтись (трата за еду с карты): это «к переводу».
 
 export const VERSION = 1;
-export const TX_TYPES = ['expense', 'income', 'transfer', 'alloc', 'adjust'];
+export const TX_TYPES = ['expense', 'income', 'transfer', 'alloc', 'adjust', 'debt'];
+
+// ---------- валюты ----------
+// Счёт может быть в валюте (account.currency). Суммы операций такого счёта — в его валюте,
+// у операции хранится курс rate (рублей за 1 единицу) на дату. Перевод между валютами: amount — в валюте
+// счёта-источника, to_amount — в валюте счёта-получателя.
+export const CUR_SYM = { RUB: '₽', USD: '$', EUR: '€', CNY: '¥', GBP: '£', KZT: '₸', TRY: '₺', BYN: 'Br', GEL: '₾', AMD: '֏', AED: 'AED', THB: '฿', JPY: '¥', CHF: 'CHF', UZS: 'сум', KGS: 'сом' };
+export const baseCur = (config) => config.currency || 'RUB';
+export const accCur = (config, id) => config.accounts.find((a) => a.id === id)?.currency || baseCur(config);
+export const isMulti = (config) => config.accounts.some((a) => a.currency && a.currency !== baseCur(config));
+
+// Последний известный курс по каждой валюте: из rates (свежие курсы ЦБ), иначе из последних операций.
+export function lastRates(config, txs, rates = {}) {
+  const out = { [baseCur(config)]: 1 };
+  const byAcc = new Map(config.accounts.map((a) => [a.id, a.currency || baseCur(config)]));
+  for (const t of sortTx(txs)) {
+    const c = byAcc.get(t.account);
+    if (t.rate && c && c !== baseCur(config)) out[c] = t.rate;
+  }
+  return { ...out, ...rates };
+}
+
+// Операции в рублях — для отчётов и аналитики. Исходная сумма — в cur_amount.
+export function toBase(config, txs, rates = {}) {
+  if (!isMulti(config)) return txs;
+  const R = lastRates(config, txs, rates);
+  return txs.map((t) => {
+    const c = accCur(config, t.account);
+    if (c === baseCur(config) || t.type === 'alloc') return t;
+    const k = t.rate || R[c] || 1;
+    const x = { ...t, cur: c, cur_amount: t.amount };
+    if (t.amount !== undefined) x.amount = round2(t.amount * k);
+    if (t.delta !== undefined) x.delta = round2(t.delta * k);
+    return x;
+  });
+}
 
 export function newId(date = new Date()) {
   const d = date.toISOString().slice(0, 10).replaceAll('-', '');
@@ -61,7 +96,7 @@ export function envelopeForExpense(config, tx) {
 
 // ---------- расчёт ----------
 
-export function compute(config, txs, { until } = {}) {
+export function compute(config, txs, { until, rates } = {}) {
   const ix = index(config);
   const money = Object.fromEntries(config.accounts.map((a) => [a.id, 0]));
   const budget = Object.fromEntries([...ix.env.keys()].map((id) => [id, 0]));
@@ -87,14 +122,23 @@ export function compute(config, txs, { until } = {}) {
         addM(t.account, -a);
         addB(envelopeForExpense(config, t), -a);
         break;
-      case 'transfer':
+      case 'transfer': {
+        const b = t.to_amount ?? a; // в валюте получателя
         addM(t.account, -a);
-        addM(t.to, a);
+        addM(t.to, b);
         if (t.budget !== false) {
           addB(t.envelope || defaultEnvelope(config, t.account), -a);
-          addB(t.to_envelope || defaultEnvelope(config, t.to), a);
+          addB(t.to_envelope || defaultEnvelope(config, t.to), b);
         }
         break;
+      }
+      case 'debt': {
+        // долг: не трата и не доход. give — деньги ушли (дал в долг / вернул свой), take — пришли
+        const v = t.dir === 'give' ? -a : a;
+        addM(t.account, v);
+        addB(t.envelope || defaultEnvelope(config, t.account), v);
+        break;
+      }
       case 'alloc':
         addB(t.envelope, -a);
         addB(t.to_envelope, a);
@@ -115,8 +159,11 @@ export function compute(config, txs, { until } = {}) {
     .map((a) => ({ account: a.id, money: money[a.id], budget: budgetByAcc[a.id], diff: round2(money[a.id] - budgetByAcc[a.id]) }))
     .filter((g) => Math.abs(g.diff) >= 0.01);
 
-  const total = round2(Object.values(money).reduce((s, v) => s + v, 0));
-  return { money, budget, budgetByAcc, gaps, settle: settleTransfers(gaps), total };
+  // итог — в основной валюте; переводы для выравнивания — только между счетами основной валюты
+  const R = isMulti(config) ? lastRates(config, txs, rates) : null;
+  const total = round2(Object.entries(money).reduce((s, [id, v]) => s + v * (R ? R[accCur(config, id)] || 1 : 1), 0));
+  const baseGaps = R ? gaps.filter((g) => accCur(config, g.account) === baseCur(config)) : gaps;
+  return { money, budget, budgetByAcc, gaps, settle: settleTransfers(baseGaps), total };
 }
 
 // Какие переводы между счетами выровняют деньги и конверты (budget:false).
@@ -271,6 +318,10 @@ export function validate(config, txs) {
     } else if (!(typeof t.amount === 'number' && t.amount > 0)) errs.push(`${where}: сумма должна быть > 0`);
     if (t.type !== 'alloc' && !ix.acc.has(t.account)) errs.push(`${where}: неизвестный счёт ${t.account}`);
     if (t.type === 'transfer' && !ix.acc.has(t.to)) errs.push(`${where}: неизвестный счёт-получатель ${t.to}`);
+    if (t.type === 'transfer' && t.to_amount !== undefined && !(typeof t.to_amount === 'number' && t.to_amount > 0)) errs.push(`${where}: to_amount должен быть > 0`);
+    if (t.type === 'debt' && !(config.debts || []).some((d) => d.id === t.debt)) errs.push(`${where}: неизвестный долг ${t.debt}`);
+    if (t.type === 'debt' && !['give', 'take'].includes(t.dir)) errs.push(`${where}: dir только give или take`);
+    if (t.rate !== undefined && !(typeof t.rate === 'number' && t.rate > 0)) errs.push(`${where}: курс должен быть > 0`);
     if (t.type === 'alloc' && (!ix.env.has(t.envelope) || !ix.env.has(t.to_envelope))) errs.push(`${where}: неизвестный конверт`);
     if (t.category && !ix.cat.has(t.category)) errs.push(`${where}: неизвестная категория ${t.category}`);
     if (t.envelope && !ix.env.has(t.envelope)) errs.push(`${where}: неизвестный конверт ${t.envelope}`);
@@ -280,13 +331,31 @@ export function validate(config, txs) {
   return errs;
 }
 
+// ---------- долги людей ----------
+// config.debts: [{ id, name, start?, note?, archived? }]; start — долг до начала учёта (+ мне должны, − я должен).
+// Операции type: 'debt', debt: id, dir: 'give' (деньги ушли) | 'take' (пришли). Баланс > 0 — мне должны.
+export function debtStatus(config, txs) {
+  const list = (config.debts || []).map((d) => ({ ...d, balance: d.start || 0, ops: [] }));
+  const by = new Map(list.map((d) => [d.id, d]));
+  for (const t of sortTx(txs)) {
+    if (t.type !== 'debt') continue;
+    const d = by.get(t.debt);
+    if (!d) continue;
+    d.balance = round2(d.balance + (t.dir === 'give' ? t.amount : -t.amount));
+    d.ops.push(t);
+  }
+  const owedToMe = round2(list.filter((d) => d.balance > 0).reduce((s, d) => s + d.balance, 0));
+  const iOwe = round2(list.filter((d) => d.balance < 0).reduce((s, d) => s - d.balance, 0));
+  return { list, owedToMe, iOwe };
+}
+
 // ---------- формат ----------
 
-export function fmtMoney(v, { sign = false, cents = true } = {}) {
+export function fmtMoney(v, { sign = false, cents = true, cur = 'RUB' } = {}) {
   const n = round2(Number(v) || 0);
   const s = Math.abs(n).toLocaleString('ru-RU', { minimumFractionDigits: cents ? 2 : 0, maximumFractionDigits: cents ? 2 : 0 });
   const pre = n < 0 ? '−' : sign && n > 0 ? '+' : '';
-  return `${pre}${s} ₽`;
+  return `${pre}${s} ${CUR_SYM[cur] || cur}`;
 }
 
 export function fmtDate(d, { weekday = false } = {}) {
@@ -592,11 +661,12 @@ export function byMonth(txs, months, pred = (t) => t.type === 'expense') {
 // Деньги на конец каждого дня (сумма по всем счетам).
 export function netWorthSeries(config, txs, from, to) {
   const op = config.opening || { balances: {} };
-  let v = Object.values(op.balances || {}).reduce((s, x) => s + x, 0);
+  const R = isMulti(config) ? lastRates(config, txs) : null;
+  let v = Object.entries(op.balances || {}).reduce((s, [id, x]) => s + x * (R ? R[accCur(config, id)] || 1 : 1), 0);
   const delta = new Map();
   for (const t of txs) {
     if (op.date && t.date < op.date) continue;
-    const d = t.type === 'income' ? t.amount : t.type === 'expense' ? -t.amount : t.type === 'adjust' ? t.delta : 0;
+    const d = t.type === 'income' ? t.amount : t.type === 'expense' ? -t.amount : t.type === 'adjust' ? t.delta : t.type === 'debt' ? (t.dir === 'give' ? -t.amount : t.amount) : 0;
     if (d) delta.set(t.date, (delta.get(t.date) || 0) + d);
   }
   const start = op.date && op.date > from ? op.date : from;

@@ -63,8 +63,9 @@ export class Repo {
     return !!(await this.req('GET', `/branches/${encodeURIComponent(b)}`));
   }
 
-  async getJSON(path) {
-    const r = await this.req('GET', `/contents/${encodePath(path)}?ref=${encodeURIComponent(this.branch)}`);
+  // ref — ветка или sha коммита (для журнала изменений)
+  async getJSON(path, ref = this.branch) {
+    const r = await this.req('GET', `/contents/${encodePath(path)}?ref=${encodeURIComponent(ref)}`);
     if (!r) return null;
     if (Array.isArray(r) || r.type !== 'file') throw new ApiError(400, `${path}: не файл`);
     let text;
@@ -75,6 +76,14 @@ export class Repo {
       text = b64decode(blob.content);
     }
     return { data: JSON.parse(text), sha: r.sha };
+  }
+
+  commits({ page = 1, per = 20 } = {}) {
+    return this.req('GET', `/commits?sha=${encodeURIComponent(this.branch)}&per_page=${per}&page=${page}`);
+  }
+
+  commit(sha) {
+    return this.req('GET', `/commits/${encodeURIComponent(sha)}`);
   }
 
   async list(dir) {

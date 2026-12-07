@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://api.github.com; manifest-src 'self'; worker-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://api.github.com https://www.cbr-xml-daily.ru; manifest-src 'self'; worker-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex, nofollow, noarchive, nosnippet">
   <meta name="googlebot" content="noindex, nofollow">
@@ -45,6 +45,7 @@
     <symbol id="i-x" viewBox="0 0 48 48"><path class="is" d="M13 13 L35 35 M35 13 L13 35"/></symbol>
     <symbol id="i-up" viewBox="0 0 48 48"><path class="is" d="M24 38 V10 M12 22 L24 10 L36 22"/></symbol>
     <symbol id="i-down" viewBox="0 0 48 48"><path class="is" d="M24 10 V38 M12 26 L24 38 L36 26"/></symbol>
+    <symbol id="i-debt" viewBox="0 0 48 48"><circle class="is" cx="17" cy="15" r="6"/><path class="is" d="M6 38 C6 30 11 25.5 17 25.5 C23 25.5 28 30 28 38"/><path class="is" d="M33 18 H43 M39.5 14.5 L43 18 L39.5 21.5 M43 31 H33 M36.5 27.5 L33 31 L36.5 34.5"/></symbol>
     <symbol id="i-info" viewBox="0 0 48 48"><circle class="is" cx="24" cy="24" r="17"/><path class="is" d="M24 22 V33"/><circle class="if" cx="24" cy="15.5" r="2.4"/></symbol>
     <symbol id="i-pocket" viewBox="0 0 48 48"><path class="is" d="M10 9 H38 V25 C38 32.5 31.8 37.8 24 40 C16.2 37.8 10 32.5 10 25 Z"/><path class="is" d="M10 16.5 C14.6 19.7 19.2 21 24 21 S33.4 19.7 38 16.5"/></symbol>
   </defs>
@@ -66,7 +67,7 @@
     <button data-act="nav" data-view="ops"><span class="ni"><svg class="i off" aria-hidden="true"><use href="#i-list"/></svg><svg class="i on" aria-hidden="true"><use href="#i-list-on"/></svg></span><span>Операции</span></button>
     <button data-act="nav" data-view="rep"><span class="ni"><svg class="i off" aria-hidden="true"><use href="#i-chart"/></svg><svg class="i on" aria-hidden="true"><use href="#i-chart-on"/></svg></span><span>Отчёты</span></button>
     <button data-act="nav" data-view="env"><span class="ni"><svg class="i off" aria-hidden="true"><use href="#i-env"/></svg><svg class="i on" aria-hidden="true"><use href="#i-env-on"/></svg></span><span>Конверты</span></button>
-    <button data-act="nav" data-view="loans"><span class="ni"><svg class="i off" aria-hidden="true"><use href="#i-loan"/></svg><svg class="i on" aria-hidden="true"><use href="#i-loan-on"/></svg></span><span>Кредиты</span></button>
+    <button data-act="nav" data-view="loans"><span class="ni"><svg class="i off" aria-hidden="true"><use href="#i-loan"/></svg><svg class="i on" aria-hidden="true"><use href="#i-loan-on"/></svg></span><span>Долги</span></button>
   </nav>
   <button id="fab" class="fab" data-act="add" aria-label="Добавить операцию" hidden><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg></button>
 
