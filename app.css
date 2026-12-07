@@ -515,3 +515,34 @@ main { padding-top: 14px; padding-bottom: calc(var(--nav-h) + 96px + var(--safe-
 /* при печати и на экранах без поддержки blur — плотный фон */
 @supports not (backdrop-filter: blur(1px)) { .top, #nav { background: var(--surface); } }
 .sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+
+/* ================= Подсказки и компактность ================= */
+.hint { display: inline-grid; place-items: center; width: 22px; height: 22px; margin: -3px 0 -3px 2px; border-radius: 50%; color: var(--text-2); cursor: help; vertical-align: middle; opacity: .75; transition: opacity .15s ease, color .15s ease, background-color .15s ease; }
+.hint:hover, .hint:focus-visible { opacity: 1; color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); outline: none; }
+.hint .i { width: 16px; height: 16px; }
+.hint .is { stroke-width: 3.6; }
+h3 .hint { margin-left: 4px; }
+.tipg { position: fixed; z-index: 50; padding: 9px 12px; border-radius: 12px; background: var(--text); color: var(--bg); font-size: 13px; line-height: 1.4; box-shadow: 0 10px 30px rgb(0 0 0 / .3); pointer-events: none; opacity: 0; transform: translateY(4px); transition: opacity .15s ease, transform .15s ease; }
+.tipg.show { opacity: 1; transform: none; }
+
+fieldset.intr { padding-bottom: 2px; }
+fieldset.intr:not(.open) { padding-bottom: 0; }
+fieldset.intr:not(.open) label { margin-bottom: 8px; }
+.intr-body { animation: fadeUp .25s var(--ease-out) both; }
+.intl { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--text-2); margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); }
+.intl b { color: var(--pos); font-weight: 600; }
+.intl .hint { margin-left: auto; }
+
+/* «Добавить» в шапке — только на широком экране; плавающий «+» — только на телефоне */
+.add-desk { display: none; gap: 6px; align-items: center; padding: 8px 14px 8px 10px; }
+.add-desk .i { width: 18px; height: 18px; }
+.add-desk .is { stroke-width: 4.4; }
+#hdr-actions { display: flex; align-items: center; gap: 6px; }
+@media (min-width: 760px) {
+  .add-desk { display: inline-flex; }
+  .fab { display: none !important; }
+  main { padding-bottom: calc(var(--nav-h) + 40px + var(--safe-b)); }
+  .toast { bottom: calc(var(--nav-h) + 30px + var(--safe-b)); }
+}
+label > .lt { display: flex; align-items: center; gap: 2px; }
+label > .lt .hint { margin: -4px 0; }

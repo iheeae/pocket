@@ -5,7 +5,7 @@ import { $, $$, esc, toast, download, parseAmount, openSheet, closeSheet } from 
 import { makeXlsx } from './xlsx.js';
 import { barsHTML, applyWidths, columnsSVG, attachTooltip, lineSVG, attachLineTooltip, barsSVG, legendHTML, calendarHTML } from './charts.js';
 
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.5.0';
 const LOCK_AFTER_MS = 5 * 60 * 1000;
 
 // Защита от встраивания в чужие страницы.
@@ -30,6 +30,9 @@ const S = {
 const fmt = (v) => C.fmtMoney(v);
 // иконка из спрайта в index.html
 const I = (n, cls = '') => `<svg class="i ${cls}" aria-hidden="true"><use href="#i-${n}"/></svg>`;
+// значок «i» с подсказкой по наведению/тапу
+const H = (text) => `<span class="hint" role="button" tabindex="0" data-tip="${esc(text)}" aria-label="Подсказка">${I('info')}</span>`;
+const fmtS = (d) => `${+d.slice(8)} ${M_SHORT[+d.slice(5, 7) - 1]}`;
 // счёт по умолчанию и счёт для обязательных платежей — из настроек, без зашитых id
 const actAcc = () => S.config.accounts.filter((a) => !a.archived);
 const defAcc = () => (actAcc().some((a) => a.id === S.config.defaults?.account) ? S.config.defaults.account : (actAcc().find((a) => a.kind === 'card') || actAcc()[0])?.id);
@@ -45,6 +48,58 @@ const ico = (x) => (x?.icon ? [...new Intl.Segmenter('ru', { granularity: 'graph
 const withIco = (x) => (ico(x) ? `${ico(x)} ${x.name}` : x.name);
 const allTx = () => Object.values(S.months).flatMap((m) => m.tx);
 const ix = () => C.index(S.config);
+
+// ---------- подсказки ----------
+const tipEl = document.createElement('div');
+tipEl.className = 'tipg';
+tipEl.hidden = true;
+document.body.appendChild(tipEl);
+let tipFor = null;
+function showTip(el) {
+  tipFor = el;
+  tipEl.textContent = el.dataset.tip;
+  tipEl.hidden = false;
+  const r = el.getBoundingClientRect();
+  const w = Math.min(300, innerWidth - 24);
+  tipEl.style.maxWidth = `${w}px`;
+  const tw = tipEl.offsetWidth, th = tipEl.offsetHeight;
+  const left = Math.max(12, Math.min(innerWidth - tw - 12, r.left + r.width / 2 - tw / 2));
+  const below = r.bottom + 8 + th < innerHeight - 90;
+  tipEl.style.left = `${left}px`;
+  tipEl.style.top = `${below ? r.bottom + 8 : r.top - th - 8}px`;
+  tipEl.classList.add('show');
+}
+function hideTip() {
+  tipFor = null;
+  tipEl.hidden = true;
+  tipEl.classList.remove('show');
+}
+const canHover = matchMedia('(hover: hover)').matches;
+document.addEventListener('mouseover', (e) => {
+  if (!canHover) return;
+  const h = e.target.closest('.hint');
+  if (h) showTip(h);
+  else if (tipFor) hideTip();
+});
+document.addEventListener('click', (e) => {
+  const h = e.target.closest('.hint');
+  if (h) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (tipFor === h && !canHover) hideTip();
+    else showTip(h);
+    return;
+  }
+  if (tipFor) hideTip();
+}, true);
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') hideTip();
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.classList?.contains('hint')) {
+    e.preventDefault();
+    showTip(e.target);
+  }
+});
+addEventListener('scroll', () => tipFor && hideTip(), { passive: true });
 
 // ---------- запуск ----------
 
@@ -83,7 +138,7 @@ function showSetup(err = '') {
   $('#title').textContent = 'Подключение';
   $('#main').innerHTML = `
   <form class="card auth" data-form="setup" autocomplete="off">
-    <p class="muted">Данные лежат в вашем приватном репозитории GitHub. Нужен fine-grained токен только на этот репозиторий с правом <b>Contents: Read and write</b>.</p>
+    <p class="muted">Приватный репозиторий GitHub ${H('Нужен fine-grained токен с доступом только к этому репозиторию и правом Contents: Read and write. Пошаговая инструкция — в README проекта.')}</p>
     <div class="row2">
       <label>Владелец<input name="owner" value="${esc(localStorage.getItem('pocket.owner') || '')}" placeholder="логин GitHub" required autocapitalize="off"></label>
       <label>Репозиторий<input name="repo" value="${esc(localStorage.getItem('pocket.repo') || '')}" placeholder="finance" required autocapitalize="off"></label>
@@ -92,9 +147,8 @@ function showSetup(err = '') {
       <label>Ветка<input name="branch" value="" placeholder="основная ветка репозитория" autocapitalize="off"></label>
     </details>
     <label>Токен<input name="token" type="password" required placeholder="github_pat_…" autocomplete="off"></label>
-    <label>PIN или пароль<input name="pin" type="password" required minlength="6" inputmode="numeric" autocomplete="new-password"></label>
+    <label><span class="lt">PIN или пароль ${H('Токен хранится только в этом браузере, зашифрованный PIN. Минимум 6 символов.')}</span><input name="pin" type="password" required minlength="6" inputmode="numeric" autocomplete="new-password"></label>
     <label>Ещё раз<input name="pin2" type="password" required minlength="6" inputmode="numeric" autocomplete="new-password"></label>
-    <p class="muted small">Токен хранится только в этом браузере, зашифрованным вашим PIN. Минимум 6 символов; длиннее — надёжнее.</p>
     ${err ? `<p class="err">${esc(err)}</p>` : ''}
     <button class="btn primary" type="submit">Подключить</button>
   </form>`;
@@ -156,7 +210,7 @@ async function autoInterest() {
   const cat = C.interestCategory(S.config);
   const ts = new Date().toISOString();
   await addMany(list.map((p) => ({ id: C.newId(), date: p.date, type: 'income', amount: p.amount, account: p.account, category: cat, note: `проценты ${C.fmtDate(p.from)} — ${C.fmtDate(p.to)} (расчёт)`, src: 'auto', ts })), `проценты по расчёту (${list.length})`);
-  toast(`Записал проценты: +${fmt(list.reduce((s, p) => s + p.amount, 0))}`);
+  toast(`Проценты записаны: +${fmt(list.reduce((s, p) => s + p.amount, 0))}`);
 }
 
 async function loadAll() {
@@ -286,7 +340,7 @@ function envRows(envs, R, st, editable = false) {
         <span class="env-name">${esc(withIco(e))}</span>
         <span class="env-val ${v < 0 ? 'neg' : ''}">${fmt(v)}</span>
         ${g ? `<span class="prog"><span class="prog-fill" data-w="${(g.pct * 100).toFixed(1)}"></span></span>
-               <span class="env-sub">цель ${fmt(g.target)}${g.left ? ` · осталось ${fmt(g.left)}` : ' · собрано'}${g.perPeriod ? ` · по ${fmt(g.perPeriod)} за период` : ''}</span>` : ''}
+               <span class="env-sub">из ${fmt(g.target)}${g.perPeriod ? ` · ${fmt(g.perPeriod)} в период` : ''}</span>` : ''}
         ${extra}${eta}
       </button>`;
       return editable && e.type !== 'unalloc' ? `<div class="env-wrap">${row}<button class="icon-btn sm" data-act="cfg-edit" data-kind="env" data-id="${esc(e.id)}" aria-label="Изменить конверт">${I('edit')}</button></div>` : row;
@@ -317,9 +371,8 @@ function renderHome() {
   ${qs.length ? `<button class="card alert" data-act="nav" data-view="q"><span class="badge warn">?</span> Есть вопросы по операциям: <b>${qs.length}</b></button>` : ''}
 
   ${R.settle.length ? `<section class="card">
-    <h3>Нужно перевести между счетами</h3>
-    <p class="muted small">Трата прошла с одного счёта, а конверт — на другом. Переведите, чтобы деньги совпали с конвертами.</p>
-    ${R.settle.map((s, i) => `<div class="settle"><span>${esc(x.acc.get(s.from)?.name)} → ${esc(x.acc.get(s.to)?.name)}</span><b>${fmt(s.amount)}</b><button class="btn small" data-act="settle" data-i="${i}">Перевёл</button></div>`).join('')}
+    <h3>Перевести между счетами ${H('Трата прошла с одного счёта, а её конверт — на другом. Перевод выровняет деньги и конверты.')}</h3>
+    ${R.settle.map((s, i) => `<div class="settle"><span>${esc(x.acc.get(s.from)?.name)} → ${esc(x.acc.get(s.to)?.name)}</span><b>${fmt(s.amount)}</b><button class="btn small" data-act="settle" data-i="${i}">Готово</button></div>`).join('')}
   </section>` : ''}
 
 
@@ -411,7 +464,7 @@ function renderEnv() {
         <div class="acc-h"><h3>${esc(withIco(a))}</h3><span class="acc-v">${fmt(R.money[a.id] || 0)}</span>
           <span class="acc-tools"><button class="icon-btn sm" data-act="cfg-edit" data-kind="acc" data-id="${esc(a.id)}" aria-label="Изменить счёт" title="Изменить счёт">${I('edit')}</button>${single ? `<button class="icon-btn sm" data-act="cfg-edit" data-kind="env" data-id="${esc(envs[0].id)}" aria-label="Цель и лимит" title="Цель и лимит">${I('target')}</button>` : `<button class="icon-btn sm" data-act="cfg-new" data-kind="env" data-sub="${esc(a.id)}" aria-label="Добавить конверт" title="Добавить конверт">${I('plus')}</button>`}</span></div>
         ${single ? (g ? `<button class="env solo" data-act="env" data-id="${esc(envs[0].id)}"><span class="prog"><span class="prog-fill" data-w="${(g.pct * 100).toFixed(1)}"></span></span>
-            <span class="env-sub">цель ${fmt(g.target)}${g.left ? ` · осталось ${fmt(g.left)}` : ' · собрано'}${g.perPeriod ? ` · по ${fmt(g.perPeriod)} за период` : ''}</span>${goalLine(envs[0])}</button>` : '')
+            <span class="env-sub">из ${fmt(g.target)}${g.perPeriod ? ` · ${fmt(g.perPeriod)} в период` : ''}</span>${goalLine(envs[0])}</button>` : '')
           : envRows(envs, R, st, true)}
         ${ic ? interestLine(a, ic) : ''}
       </section>`;
@@ -485,13 +538,11 @@ function renderSettings() {
   <section class="card">
     <h3>Тема</h3>
     <div class="chips">${[['auto', 'Как в системе'], ['dark', 'Тёмная'], ['light', 'Светлая']].map(([k, n]) => `<button class="chip ${th === k ? 'on' : ''}" data-act="theme" data-k="${k}">${n}</button>`).join('')}</div>
-    <h3>Анимации</h3>
+    <h3>Анимации ${matchMedia('(prefers-reduced-motion: reduce)').matches ? H('Система просит уменьшить движение, поэтому «Как в системе» = без анимаций.') : ''}</h3>
     <div class="chips">${[['auto', 'Как в системе'], ['on', 'Всегда'], ['off', 'Выключены']].map(([k, n]) => `<button class="chip ${(localStorage.getItem('pocket.motion') || 'auto') === k ? 'on' : ''}" data-act="motion" data-k="${k}">${n}</button>`).join('')}</div>
-    ${matchMedia('(prefers-reduced-motion: reduce)').matches ? '<p class="muted small">Система просит уменьшить движение, поэтому «Как в системе» = без анимаций. Выбери «Всегда», чтобы включить.</p>' : ''}
   </section>
   <section class="card">
-    <h3>Безопасность</h3>
-    <p class="muted small">Приложение блокируется после 5 минут в фоне. Если телефон потерян — отзовите токен на GitHub: Settings → Developer settings → Personal access tokens.</p>
+    <h3>Безопасность ${H('Блокировка после 5 минут в фоне. При потере устройства — отзыв токена на GitHub: Settings → Developer settings → Personal access tokens.')}</h3>
     <button class="btn" data-act="lock">Заблокировать</button>
     <button class="btn danger" data-act="reset">Выйти и стереть токен</button>
   </section>
@@ -556,10 +607,9 @@ function drawSheet() {
   } else if (t.type === 'alloc') {
     fields = `
     <label>Из конверта<select name="envelope">${envOptions(t.envelope || C.defaultEnvelope(S.config, S.config.accounts[0].id))}</select></label>
-    <label>В конверт<select name="to_envelope">${envOptions(t.to_envelope)}</select></label>
-    <p class="muted small">Деньги не двигаются — меняется только разметка бюджета.</p>`;
+    <label><span class="lt">В конверт ${H('Деньги не двигаются — меняется только разметка бюджета.')}</span><select name="to_envelope">${envOptions(t.to_envelope)}</select></label>`;
   } else if (isAdjust) {
-    fields = `<label>Счёт<select name="account">${accOptions(t.account)}</select></label><p class="muted small">Корректировка: плюс или минус к остатку счёта.</p>`;
+    fields = `<label><span class="lt">Счёт ${H('Корректировка: плюс или минус к остатку счёта.')}</span><select name="account">${accOptions(t.account)}</select></label>`;
   }
 
   openSheet(`
@@ -769,7 +819,7 @@ function onClick(e) {
         await removeTx(gone);
         closeSheet();
         rerender();
-        toast('Удалено', '', { label: 'Отменить', run: () => busy(async () => { await saveTx(gone); toast('Вернул'); rerender(); }) });
+        toast('Удалено', '', { label: 'Отменить', run: () => busy(async () => { await saveTx(gone); toast('Восстановлено'); rerender(); }) });
       });
       break;
     case 'cat':
@@ -841,7 +891,7 @@ function onClick(e) {
       if (!s) break;
       busy(async () => {
         await saveTx({ id: C.newId(), date: C.today(), type: 'transfer', amount: s.amount, account: s.from, to: s.to, budget: false, note: 'выравнивание', src: 'app', ts: new Date().toISOString() });
-        toast('Записал перевод');
+        toast('Перевод записан');
         rerender();
       });
       break;
@@ -998,7 +1048,7 @@ async function onSubmit(e) {
       shell(true);
       await loadAll();
       go('set');
-      toast('Готово! Впиши стартовые остатки в «Входящие остатки»');
+      toast('Готово. Осталось указать входящие остатки');
     } catch (err) {
       showInit(err.message);
     }
@@ -1166,7 +1216,7 @@ function plural(n, one, few, many) {
 
 const TYPE_NAMES = { period: 'на период', fixed: 'обязательные', reserve: 'подушка', goal: 'цель' };
 const KIND_NAMES = { card: 'карта', savings: 'накопительный', cash: 'наличные', other: 'другое' };
-const ACCRUAL_NAMES = { '': 'без процентов', daily: 'на ежедневный остаток', min: 'на минимальный остаток' };
+const ACCRUAL_NAMES = { '': 'нет', daily: 'на ежедневный остаток', min: 'на минимальный остаток' };
 
 const TR = { а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'e', ж: 'zh', з: 'z', и: 'i', й: 'y', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'h', ц: 'c', ч: 'ch', ш: 'sh', щ: 'sch', ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya' };
 function slug(name, taken) {
@@ -1220,7 +1270,7 @@ function renderCfgCat() {
 
 function renderCfgEnv() {
   const R = C.compute(S.config, allTx());
-  return `${back}<p class="muted small">Конверт — это бюджет внутри счёта. Цели: сумма и срок, приложение посчитает, сколько откладывать за период.</p>
+  return `${back}
   ${S.config.accounts.filter((a) => !a.archived).map((a) => {
     const list = S.config.envelopes.filter((e) => e.account === a.id);
     return `<section class="card"><div class="h3row"><h3>${esc(a.name)}</h3><button class="btn link" data-act="cfg-new" data-kind="env" data-sub="${a.id}">+ Конверт</button></div>
@@ -1242,8 +1292,7 @@ function renderCfgAcc() {
 function renderCfgOpen() {
   const op = S.config.opening || { date: C.today(), balances: {} };
   return `${back}<form class="card" data-form="cfg-open">
-    <p class="muted small">Сколько было на каждом счёте в день старта учёта. Операции раньше этой даты в расчёте не участвуют.</p>
-    <label>Дата старта<input type="date" name="date" value="${esc(op.date)}" required></label>
+    <label><span class="lt">Дата старта ${H('Остатки на каждом счёте в день старта учёта. Операции раньше этой даты в расчёте не участвуют.')}</span><input type="date" name="date" value="${esc(op.date)}" required></label>
     ${S.config.accounts.filter((a) => !a.archived || op.balances?.[a.id]).map((a) => `<label>${esc(a.name)}<input name="b_${a.id}" inputmode="decimal" value="${op.balances?.[a.id] ?? ''}" placeholder="0"></label>`).join('')}
     <button class="btn primary" type="submit">Сохранить</button>
   </form>`;
@@ -1251,14 +1300,12 @@ function renderCfgOpen() {
 
 function renderCfgGen() {
   return `${back}<form class="card" data-form="cfg-gen">
-    <label>Доход, с которого начинается новый период, ₽<input name="pim" inputmode="numeric" value="${S.config.period_income_min ?? 20000}"></label>
-    <p class="muted small">Период на обзоре и в отчётах считается с последнего дохода не меньше этой суммы.</p>
-    <label>Длина периода, дней<input name="pdays" inputmode="numeric" value="${S.config.period_days ?? 15}"></label>
+    <label><span class="lt">Доход, с которого начинается период, ₽ ${H('Период на обзоре и в отчётах считается с последнего дохода не меньше этой суммы.')}</span><input name="pim" inputmode="numeric" value="${S.config.period_income_min ?? 20000}"></label>
+    <label><span class="lt">Длина периода, дней ${H('Для подсказки «хватит до»: если деньги конверта кончатся раньше конца периода, строка подсветится.')}</span><input name="pdays" inputmode="numeric" value="${S.config.period_days ?? 15}"></label>
     <div class="row2">
       <label>Счёт по умолчанию<select name="def_acc">${accOptions(defAcc())}</select></label>
       <label>Счёт для платежей<select name="pay_acc">${accOptions(payAcc())}</select></label>
     </div>
-    <p class="muted small">Нужна для «хватит до»: если деньги в конверте кончатся раньше конца периода, подсвечу.</p>
     <button class="btn primary" type="submit">Сохранить</button>
   </form>`;
 }
@@ -1275,8 +1322,8 @@ function cfgSheet(kind, id, sub, override) {
       <label>Название<input name="name" value="${esc(item.name || '')}" required maxlength="40"></label></div>
       <label>Тип<select name="kind" data-cfg-redraw><option value="out" ${item.kind === 'out' ? 'selected' : ''}>Расход</option><option value="in" ${item.kind === 'in' ? 'selected' : ''}>Доход</option></select></label>
       ${item.kind === 'out' ? `<label>Конверт<select name="envelope">${envOptions(item.envelope)}</select></label>
-      ${!isNew && u.cat.get(id) ? `<label class="check"><input type="checkbox" name="keep_old"> Старые операции оставить в прежнем конверте</label><p class="muted small">Без галки прошлые траты этой категории тоже переедут в новый конверт, и остатки пересчитаются.</p>` : ''}` : ''}
-      ${!isNew ? `<p class="muted small">Операций с этой категорией: ${u.cat.get(id) || 0}</p>` : ''}`;
+      ${!isNew && u.cat.get(id) ? `<label class="check"><input type="checkbox" name="keep_old"> Прошлые операции — в прежнем конверте ${H('Без галки прошлые траты категории тоже переедут в новый конверт, и остатки пересчитаются.')}</label>` : ''}` : ''}
+      ${!isNew && u.cat.get(id) ? `<p class="muted small">Операций: ${u.cat.get(id)}</p>` : ''}`;
   } else if (kind === 'env') {
     item = isNew ? { account: sub, type: 'period' } : S.config.envelopes.find((e) => e.id === id);
     body = `
@@ -1299,21 +1346,22 @@ function cfgSheet(kind, id, sub, override) {
     body = `
       <div class="row-ico"><label>Иконка<input name="icon" value="${esc(item.icon || '')}" maxlength="8" placeholder="🙂"></label>
       <label>Название<input name="name" value="${esc(item.name || '')}" required maxlength="40"></label></div>
-      <div class="row2">
-        <label>Вид<select name="kind">${Object.entries(KIND_NAMES).map(([k, n]) => `<option value="${k}" ${item.kind === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
-        ${item.tiered ? '<label>Ставка<input disabled value="по ступеням"></label>' : `<label>Ставка, % годовых<input name="rate" inputmode="decimal" value="${item.rate ?? ''}" placeholder="нет"></label>`}
-      </div>
-      <fieldset class="intr"><legend>Проценты</legend>
-        <label>Начисляются<select name="accrual" data-acc-redraw>${Object.entries(ACCRUAL_NAMES).map(([k, n]) => `<option value="${k}" ${(item.accrual || '') === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
-        <div class="row2">
-          <label>Выплата<select name="payout" data-acc-redraw><option value="monthly" ${item.payout !== 'daily' ? 'selected' : ''}>раз в месяц</option><option value="daily" ${item.payout === 'daily' ? 'selected' : ''}>каждый день</option></select></label>
-          ${item.payout === 'daily' ? '<label>Число выплаты<input disabled value="каждый день"></label>' : `<label>Число выплаты<input name="payout_day" inputmode="numeric" value="${item.payout_day ?? ''}" placeholder="например, 1"></label>`}
-        </div>
-        <label class="check"><input type="checkbox" name="tiered" data-acc-redraw ${item.tiered ? 'checked' : ''}> Ставка зависит от трат за месяц (ступени)</label>
-        ${item.tiered ? tiersHTML(item) : ''}
-        <label>Считать проценты с даты<input type="date" name="interest_from" value="${esc(item.interest_from || '')}"></label>
-        <label>Учёт процентов<select name="interest_mode">${[['statement', 'только оценка, факт — из выписки'], ['ask', 'предлагать записать по расчёту'], ['auto', 'записывать по расчёту сами']].map(([k, n]) => `<option value="${k}" ${C.interestMode(item) === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
-        <p class="muted small">Ежедневный остаток — процент на остаток каждого дня. Минимальный — на наименьший остаток на начало дня за расчётный период (от прошлой выплаты до дня перед следующей): снял деньги — база уменьшилась на весь период. При ежедневной выплате проценты капитализируются, в учёт пишутся одной суммой за месяц.</p>
+      <label>Вид<select name="kind">${Object.entries(KIND_NAMES).map(([k, n]) => `<option value="${k}" ${item.kind === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+      <fieldset class="intr ${item.accrual ? 'open' : ''}"><legend>Проценты</legend>
+        <label><span class="lt">Начисление ${H('Ежедневный остаток — процент на остаток каждого дня. Минимальный — на наименьший остаток за период между выплатами: снятие уменьшает базу на весь период.')}</span><select name="accrual" data-acc-redraw>${Object.entries(ACCRUAL_NAMES).map(([k, n]) => `<option value="${k}" ${(item.accrual || '') === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+        ${item.accrual ? `<div class="intr-body">
+          <div class="row2">
+            ${item.tiered ? '<label>Ставка<input disabled value="по ступеням"></label>' : `<label>Ставка, %<input name="rate" inputmode="decimal" value="${item.rate ?? ''}"></label>`}
+            <label>Выплата<select name="payout" data-acc-redraw><option value="monthly" ${item.payout !== 'daily' ? 'selected' : ''}>раз в месяц</option><option value="daily" ${item.payout === 'daily' ? 'selected' : ''}>каждый день</option></select></label>
+          </div>
+          <label class="check"><input type="checkbox" name="tiered" data-acc-redraw ${item.tiered ? 'checked' : ''}> Ставка зависит от трат ${H('Ступени: чем больше покупок за месяц, тем выше ставка. Набор ступеней настраивается.')}</label>
+          ${item.tiered ? tiersHTML(item) : ''}
+          <div class="row2">
+            ${item.payout === 'daily' ? '' : `<label>Число выплаты<input name="payout_day" inputmode="numeric" value="${item.payout_day ?? ''}" placeholder="1–31"></label>`}
+            <label>Считать с даты<input type="date" name="interest_from" value="${esc(item.interest_from || '')}"></label>
+          </div>
+          <label><span class="lt">Учёт ${H('Оценка — только показ расчёта, фактические проценты вносятся из выписки. Предлагать — кнопка «Записать» на обзоре. Сами — запись по расчёту без подтверждения.')}</span><select name="interest_mode">${[['statement', 'только оценка'], ['ask', 'предлагать запись'], ['auto', 'записывать сами']].map(([k, n]) => `<option value="${k}" ${C.interestMode(item) === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+        </div>` : ''}
       </fieldset>
       ${!isNew ? `<label>Куда падают деньги по умолчанию<select name="default_envelope"><option value="">Нераспределено</option>${envs.map((e) => `<option value="${e.id}" ${item.default_envelope === e.id ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</select></label>` : `<label class="check"><input type="checkbox" name="mk_env" checked> Сразу создать одноимённый конверт-цель</label>`}
       <label>Заметка<input name="note" value="${esc(item.note || '')}" maxlength="200"></label>`;
@@ -1571,14 +1619,13 @@ function renderLoan() {
   <section class="card"><h3>Остаток долга</h3><div id="loan-legend"></div><div class="colbox" id="loan-line"></div></section>
   <section class="card"><h3>Из чего состоят платежи (ближайшие 12)</h3>${legendHTML([['s1', 'в погашение долга'], ['s2', 'проценты банку']])}<div class="colbox" id="loan-stack"></div></section>
 
-  <details class="card"><summary>График платежей (${c.rows.length})</summary>
+  <details class="card"><summary>График платежей (${c.rows.length}) ${H('✓ — записанный платёж, ⚡ — досрочка, ⚠ — дата прошла, платёж не записан.')}</summary>
     <table class="tbl"><thead><tr><th>Дата</th><th>Платёж</th><th>%</th><th>Долг</th><th>Остаток</th></tr></thead><tbody>
     ${c.rows.map((r) => `<tr class="k-${r.kind}"><td>${r.date.slice(8)}.${r.date.slice(5, 7)}.${r.date.slice(2, 4)}${r.kind === 'prepay' ? ' ⚡' : r.kind === 'due' ? ' ⚠' : r.kind === 'fact' ? ' ✓' : ''}</td><td>${fmt(r.payment)}</td><td>${fmt(r.interest)}</td><td>${fmt(r.principal)}</td><td>${fmt(r.balance)}</td></tr>`).join('')}
     </tbody></table>
-    <p class="muted small">✓ — записанный платёж, ⚡ — досрочка, ⚠ — дата прошла, а платёж не записан.</p>
   </details>
 
-  <section class="card"><h3>Платежи по кредиту</h3>${pays.length ? pays.map((t) => txRow(t, { date: true })).join('') : '<p class="muted small">Пока не записано ни одного платежа.</p>'}</section>
+  <section class="card"><h3>Платежи по кредиту</h3>${pays.length ? pays.map((t) => txRow(t, { date: true })).join('') : '<p class="muted small">Платежей пока нет.</p>'}</section>
   ${l.note ? `<p class="muted small">${esc(l.note)}</p>` : ''}`;
 }
 
@@ -1601,7 +1648,7 @@ function mountLoan() {
     const alt = active ? C.loanCalc(S.config, l, tx, o) : null;
     const res = $('#calc-res');
     if (res) {
-      res.innerHTML = !active ? '<p class="muted small">Введите доплату — посчитаю новую дату закрытия и экономию.</p>' : `
+      res.innerHTML = !active ? '<p class="muted small">Доплата покажет новую дату закрытия и экономию.</p>' : `
         <div class="tiles">
           <div class="tile"><span>Закроется</span><b>${monthYear(alt.payoff)}</b></div>
           <div class="tile"><span>Короче на</span><b>${Math.max(0, C.monthsBetween(alt.payoff, base.payoff))} мес.</b></div>
@@ -1652,9 +1699,8 @@ function loanSheet(id) {
       <label>День платежа<input name="pay_day" inputmode="numeric" value="${l.pay_day ?? ''}" required></label>
       <label>Досрочки уменьшают<select name="prepay_mode"><option value="term" ${l.prepay_mode !== 'payment' ? 'selected' : ''}>срок</option><option value="payment" ${l.prepay_mode === 'payment' ? 'selected' : ''}>платёж</option></select></label>
     </div>
-    <p class="muted small">Опорная точка: остаток долга на дату (лучше — сразу после очередного платежа, из приложения банка). От неё считается всё остальное.</p>
     <div class="row2">
-      <label>Дата<input type="date" name="anchor_date" value="${esc(l.anchor?.date || '')}" required></label>
+      <label><span class="lt">Дата остатка ${H('Опорная точка: остаток долга на дату из приложения банка, лучше сразу после очередного платежа. От неё считается всё остальное.')}</span><input type="date" name="anchor_date" value="${esc(l.anchor?.date || '')}" required></label>
       <label>Остаток долга, ₽<input name="anchor_balance" inputmode="decimal" value="${l.anchor?.balance ?? ''}" required></label>
     </div>
     <label>Сумма кредита изначально, ₽ (для прогресса)<input name="principal" inputmode="decimal" value="${l.principal ?? ''}" placeholder="необязательно"></label>
@@ -1794,7 +1840,7 @@ function renderReports() {
     <select data-repf="acc" aria-label="Счёт"><option value="">Все счета</option>${S.config.accounts.map((a) => `<option value="${a.id}" ${S.repAcc === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select>
     <button class="chip ${S.withPrepay ? 'on' : ''}" data-act="prepay-toggle">С досрочками</button>
   </div>
-  <p class="muted small rng">${C.fmtDate(from)} — ${C.fmtDate(to)} · ${days} дн. · ${ok ? `сравнение с ${C.fmtDate(pf)} — ${C.fmtDate(pt)}` : 'сравнить не с чем: учёт начат позже'}</p>
+  <p class="muted small rng">${fmtS(from)} — ${fmtS(to)} · ${days} дн. ${H(ok ? `Сравнение с периодом ${C.fmtDate(pf)} — ${C.fmtDate(pt)}` : 'Сравнения нет: учёт начат позже прошлого периода')}</p>
   <div class="print-only"><h2>Отчёт: ${C.fmtDate(from)} — ${C.fmtDate(to)}</h2></div>
   <div class="tiles">
     <div class="tile"><span>Пришло</span><b>${fmt(t.income)}</b>${dlt(t.income, tp.income, true)}</div>
@@ -1809,7 +1855,7 @@ function renderReports() {
   <section class="card"><h3>Траты по дням</h3><div class="colbox" id="cols"></div>
     ${days <= 62 ? `<details class="cal-wrap" ${days <= 35 ? 'open' : ''}><summary class="muted small">Календарь</summary>${calendarHTML(C.spendByDay(tx, from, to), fmt)}</details>` : ''}
   </section>
-  <section class="card"><h3>По категориям</h3><p class="muted small">Стрелка — изменение к прошлому такому же периоду. Тап — подробно.</p>${barsHTML(cats, fmt, { limit: 12 })}</section>
+  <section class="card"><h3>По категориям ${H('Стрелка — изменение к прошлому такому же периоду. Тап по строке — подробности.')}</h3>${barsHTML(cats, fmt, { limit: 12 })}</section>
   <section class="card"><h3>По конвертам</h3>${barsHTML(envList, fmt, { limit: 12, onClick: 'env' })}</section>
   ${(() => { const tg = C.spendByTag(tx, from, to); return tg.length ? `<section class="card"><h3>По тегам</h3>${barsHTML(tg, fmt, { limit: 12, onClick: 'tagf' })}</section>` : ''; })()}
   <section class="card"><h3>По месяцам</h3>
@@ -1817,10 +1863,10 @@ function renderReports() {
     <div class="colbox" id="rep-month"></div><p class="muted small" id="rep-month-avg"></p></section>
   <section class="card"><h3>Доходы и расходы по месяцам</h3>${legendHTML([['s1', 'доходы'], ['s2', 'расходы']])}<div class="colbox" id="rep-ie"></div></section>
   <section class="card"><h3>Деньги на счетах</h3><div class="colbox" id="rep-nw"></div></section>
-  <section class="card"><h3>По дням недели</h3><p class="muted small">Сколько в среднем уходит в этот день недели.</p><div class="colbox" id="rep-wd"></div></section>
+  <section class="card"><h3>По дням недели ${H('Средняя сумма трат в этот день недели.')}</h3><div class="colbox" id="rep-wd"></div></section>
   <section class="card"><h3>Самые крупные траты</h3>${top.length ? top.map((t) => txRow(t, { date: true })).join('') : '<p class="muted small">Нет трат.</p>'}</section>
-  <section class="card"><h3>Где больше всего тратишь</h3><p class="muted small">По комментариям к операциям.</p>
-    ${places.length ? places.map((p) => `<button class="place" data-act="place" data-q="${esc(p.key)}"><span>${esc(p.name)}</span><span class="muted small">${p.count} раз · ср. ${fmt(p.total / p.count)}</span><b>${fmt(p.total)}</b></button>`).join('') : '<p class="muted small">Добавляй комментарии к тратам — здесь появятся места.</p>'}
+  <section class="card"><h3>Места ${H('Группировка по комментариям к операциям.')}</h3>
+    ${places.length ? places.map((p) => `<button class="place" data-act="place" data-q="${esc(p.key)}"><span>${esc(p.name)}</span><span class="muted small">${p.count} раз · ср. ${fmt(p.total / p.count)}</span><b>${fmt(p.total)}</b></button>`).join('') : '<p class="muted small">Появятся по комментариям к тратам.</p>'}
   </section>
   <details class="card"><summary>Таблица категорий</summary>
     <table class="tbl"><thead><tr><th>Категория</th><th>Сумма</th><th>Доля</th><th>Было</th></tr></thead><tbody>
@@ -1974,9 +2020,9 @@ function filterSheet() {
 function statusLine(e, st) {
   if (!st || e.type !== 'period') return '';
   const parts = [];
-  if (st.limit) parts.push(`потрачено ${fmt(st.spent)} из ${fmt(st.limit)}`);
-  else if (st.spent) parts.push(`за период ${fmt(st.spent)}`);
-  if (st.until) parts.push(`<span class="${st.short ? 'warn-t' : ''}">хватит до ${C.fmtDate(st.until)}</span>`);
+  if (st.limit) parts.push(`${fmt(st.spent)} из ${fmt(st.limit)}`);
+  else if (st.spent) parts.push(`${fmt(st.spent)} за период`);
+  if (st.until) parts.push(`<span class="${st.short ? 'warn-t' : ''}">до ${fmtS(st.until)}</span>`);
   else if (st.balance <= 0 && st.spent) parts.push('<span class="neg">закончились</span>');
   const bar = st.limit ? `<span class="prog ${st.over ? 'over' : ''}"><span class="prog-fill" data-w="${Math.min(100, (st.spent / st.limit) * 100).toFixed(1)}"></span></span>` : '';
   return `${bar}${parts.length ? `<span class="env-sub">${parts.join(' · ')}</span>` : ''}`;
@@ -1988,7 +2034,7 @@ function upcomingCard() {
   return `<section class="card"><h3>Ближайшие платежи</h3>
     ${list.map((u) => `<div class="upc ${u.overdue ? 'od' : ''}">
       <span class="upc-d">${C.fmtDate(u.date)}</span><span class="upc-n">${esc(u.name)}${u.overdue ? ' <span class="badge warn">просрочен?</span>' : ''}</span><b>${fmt(u.amount)}</b>
-      ${u.paid ? '<span class="muted small">оплачено</span>' : `<button class="btn small" data-act="upc-pay" data-kind="${u.kind}" data-id="${esc(u.id)}" data-date="${u.date}">Оплатил</button>`}
+      ${u.paid ? '<span class="muted small">оплачено</span>' : `<button class="btn small" data-act="upc-pay" data-kind="${u.kind}" data-id="${esc(u.id)}" data-date="${u.date}">Оплачено</button>`}
     </div>`).join('')}
   </section>`;
 }
@@ -2002,14 +2048,12 @@ function planCard() {
   return `<button class="card plan-card" data-act="plan" data-date="${p.date}">
     <div class="h3row"><h3>${esc(p.data.title || 'План распределения')}</h3><span class="muted small">${done} из ${items.length}</span></div>
     <span class="prog"><span class="prog-fill" data-w="${items.length ? ((done / items.length) * 100).toFixed(1) : 0}"></span></span>
-    <span class="muted small">${done === items.length ? 'Всё сделано' : 'Отметь переводы, как сделаешь — я запишу операции сам'}</span>
   </button>`;
 }
 
 function forecastCard() {
   const f = C.forecast(S.config, allTx(), 3);
-  return `<section class="card"><h3>Прогноз денег</h3>
-    <p class="muted small">Если доходы и траты будут как в среднем (${esc(f.basis)}): +${fmt(f.income)} / −${fmt(f.expense)} в месяц${f.interest ? `, в т.ч. проценты по накопительным ≈ ${fmt(f.interest)}` : ''}.</p>
+  return `<section class="card"><h3>Прогноз денег ${H(`По средним (${f.basis}): +${fmt(f.income)} / −${fmt(f.expense)} в месяц${f.interest ? `, в т. ч. проценты ≈ ${fmt(f.interest)}` : ''}.`)}</h3>
     ${f.rows.map((r) => `<div class="fc"><span>конец ${M_GEN[+r.month.slice(5) - 1]}</span><b class="${r.balance < 0 ? 'neg' : ''}">${fmt(r.balance)}</b></div>`).join('')}
   </section>`;
 }
@@ -2019,9 +2063,9 @@ function goalLine(e) {
   const g = C.goalEta(S.config, allTx(), e);
   if (!g) return '';
   if (g.done) return '<span class="env-sub pos">цель собрана</span>';
-  if (!g.perMonth) return '<span class="env-sub">пока не копится</span>';
+  if (!g.perMonth) return '';
   const late = e.deadline && g.eta > e.deadline;
-  return `<span class="env-sub ${late ? 'warn-t' : ''}">темп ${fmt(g.perMonth)}/мес · соберётся к ${C.fmtDate(g.eta)} ${g.eta.slice(0, 4)}${late ? ' — позже срока' : ''}</span>`;
+  return `<span class="env-sub ${late ? 'warn-t' : ''}">+${fmt(g.perMonth)}/мес · до ${M_GEN[+g.eta.slice(5, 7) - 1]} ${g.eta.slice(0, 4)}${late ? ' · позже срока' : ''}</span>`;
 }
 
 // ---------- планы ----------
@@ -2057,7 +2101,7 @@ function renderPlans() {
     const done = items.filter((i) => i.done).length;
     return `<button class="card plan-card" data-act="plan" data-date="${d}"><div class="h3row"><h3>${esc(p.title || 'План')} · ${C.fmtDate(d)}</h3><span class="muted small">${done}/${items.length}</span></div>
       <span class="muted small">${p.income ? `доход ${fmt(p.income)} · ` : ''}распределено ${fmt(items.reduce((s, i) => s + i.amount, 0))}</span></button>`;
-  }).join('') : '<p class="muted center">Планов пока нет. Их составляю я на каждый доход, но можно и самому.</p>'}`;
+  }).join('') : '<p class="muted center">Планов пока нет.</p>'}`;
 }
 
 function renderPlan() {
@@ -2067,7 +2111,7 @@ function renderPlan() {
   const total = items.reduce((s, i) => s + i.amount, 0);
   const done = items.filter((i) => i.done).reduce((s, i) => s + i.amount, 0);
   return `<button class="btn link back" data-act="nav" data-view="plans">← Планы</button>
-  <section class="hero"><div class="label">${esc(p.title || 'План')} · ${C.fmtDate(S.planDate)}</div>
+  <section class="hero"><div class="label">${esc(p.title || 'План')} · ${C.fmtDate(S.planDate)} ${H('Галка записывает операцию, снятая галка удаляет её.')}</div>
     <div class="big">${fmt(done)} <span class="muted">из ${fmt(total)}</span></div>
     <div class="sub">${p.income ? `Доход ${fmt(p.income)} · ` : ''}${p.income ? `остаётся нераспределённым ${fmt(p.income - total)}` : ''}</div></section>
   ${p.note ? `<section class="card info">${esc(p.note)}</section>` : ''}
@@ -2080,7 +2124,7 @@ function renderPlan() {
     </div>`).join('') || '<p class="muted small">Пунктов нет.</p>'}
     <div class="toolbar"><button class="btn" data-act="plan-add">+ Пункт</button></div>
   </section>
-  <p class="muted small">Галка = операция записывается сама. Сняли галку — операция удаляется.</p>`;
+  `;
 }
 
 async function savePlan(date, fn, msg) {
@@ -2148,7 +2192,7 @@ function planAction(act, b) {
           it.tx = t.id;
           return p;
         }, `сделано: ${planItemText(item)}`);
-        toast('Записал операцию');
+        toast('Операция записана');
       } else {
         const t = item.tx && findTx(item.tx);
         if (t) await removeTx(t);
@@ -2171,11 +2215,10 @@ function renderCfgRec() {
   const x = ix();
   const list = S.config.recurring || [];
   const sugg = C.detectRecurring(S.config, allTx());
-  return `${back}<section class="card"><div class="h3row"><h3>Регулярные платежи</h3><button class="btn link" data-act="rec-new">+ Добавить</button></div>
-    <p class="muted small">Показываются в «Ближайших платежах» на обзоре. Кредиты подтягиваются сами.</p>
+  return `${back}<section class="card"><div class="h3row"><h3>Регулярные платежи ${H('Показываются в «Ближайших платежах» на обзоре. Кредиты добавляются автоматически.')}</h3><button class="btn link" data-act="rec-new">+ Добавить</button></div>
     ${list.map((r) => `<div class="cfg-row ${r.archived ? 'arch' : ''}"><button class="cfg-main" data-act="rec-edit" data-id="${esc(r.id)}"><span>${esc(r.name)}</span><span class="muted small">${fmt(r.amount)} · ${r.day}-го · ${esc(x.cat.get(r.category)?.name || '')}</span></button></div>`).join('') || '<p class="muted small">Пока пусто.</p>'}
   </section>
-  ${sugg.length ? `<section class="card"><h3>Похоже на регулярные</h3><p class="muted small">Нашёл по операциям: одинаковая сумма примерно в одно число разных месяцев.</p>
+  ${sugg.length ? `<section class="card"><h3>Похоже на регулярные ${H('Одинаковая сумма примерно в одно число разных месяцев.')}</h3>
     ${sugg.map((g, i) => `<div class="cfg-row"><span class="cfg-main"><span>${esc(g.name)}</span><span class="muted small">${fmt(g.amount)} · ~${g.day}-го · ${g.months} мес. подряд</span></span><button class="btn small" data-act="rec-add-sugg" data-i="${i}">Добавить</button></div>`).join('')}
   </section>` : ''}`;
 }
@@ -2326,8 +2369,7 @@ function selAction(act, b) {
   }
   if (act === 'bulk-cat') {
     return openSheet(`<form data-form="bulk-cat" class="cfgform"><div class="sheet-h"><b>Категория для ${S.sel.size} опер.</b><button type="button" class="btn link" data-act="sheet-close">Закрыть</button></div>
-      <label>Новая категория<select name="category">${S.config.categories.filter((c) => !c.archived).map((c) => `<option value="${c.id}">${esc(c.name)} (${c.kind === 'in' ? 'доход' : 'расход'})</option>`).join('')}</select></label>
-      <p class="muted small">Поменяю только у операций подходящего типа: категорию расхода — у расходов, дохода — у доходов.</p>
+      <label><span class="lt">Новая категория ${H('Меняется только у операций подходящего типа: категория расхода — у расходов, дохода — у доходов.')}</span><select name="category">${S.config.categories.filter((c) => !c.archived).map((c) => `<option value="${c.id}">${esc(c.name)} (${c.kind === 'in' ? 'доход' : 'расход'})</option>`).join('')}</select></label>
       <button class="btn primary" type="submit">Применить</button></form>`);
   }
   if (act === 'bulk-tag') {
@@ -2343,7 +2385,7 @@ function selAction(act, b) {
       await mutateMany(new Set(S.sel), () => null, `удалено ${gone.length} операций`);
       S.sel = new Set();
       rerender();
-      toast(`Удалено: ${gone.length}`, '', { label: 'Отменить', run: () => busy(async () => { await addMany(gone, `возврат ${gone.length} операций`); toast('Вернул'); rerender(); }) });
+      toast(`Удалено: ${gone.length}`, '', { label: 'Отменить', run: () => busy(async () => { await addMany(gone, `возврат ${gone.length} операций`); toast('Восстановлено'); rerender(); }) });
     });
   }
 }
@@ -2492,8 +2534,7 @@ function renderLst(list) {
   const x = ix();
   const items = S.config[list] || [];
   const isR = list === 'rules';
-  return `${back}<section class="card"><div class="h3row"><h3>${isR ? 'Правила' : 'Шаблоны'}</h3><button class="btn link" data-act="lst-new" data-list="${list}">+ Добавить</button></div>
-    <p class="muted small">${isR ? 'Если комментарий содержит текст правила, категория подставится сама. Их же используют дот и основной помощник.' : 'Кнопки в окне добавления: тап — и операция записана. Без суммы — только заполнит форму.'}</p>
+  return `${back}<section class="card"><div class="h3row"><h3>${isR ? 'Правила' : 'Шаблоны'} ${H(isR ? 'Если комментарий содержит текст правила, категория подставляется автоматически. Правила используют и ассистенты.' : 'Кнопки в окне добавления: тап записывает операцию. Без суммы — только заполняет форму.')}</h3><button class="btn link" data-act="lst-new" data-list="${list}">+ Добавить</button></div>
     ${items.map((r) => `<div class="cfg-row"><button class="cfg-main" data-act="lst-edit" data-list="${list}" data-id="${esc(r.id)}"><span>${esc(isR ? `«${r.match}»` : r.name)}</span><span class="muted small">${esc(x.cat.get(r.category)?.name || '')}${r.amount ? ' · ' + fmt(r.amount) : ''}${r.account ? ' · ' + esc(x.acc.get(r.account)?.name || '') : ''}</span></button></div>`).join('') || '<p class="muted small">Пока пусто.</p>'}
   </section>`;
 }
@@ -2558,11 +2599,9 @@ function showInit(err = '') {
     <label class="opt"><input type="radio" name="tpl" value="simple" checked><span><b>Простой</b><br><small class="muted">Карта, наличные, накопления. Конверты на карте: еда, транспорт, быт, развлечения, обязательные, прочее; подушка и цели — на накопительном.</small></span></label>
     <label class="opt"><input type="radio" name="tpl" value="envelopes"><span><b>Конверты по счетам</b><br><small class="muted">Отдельный счёт под еду, платежи, подушку и цели — деньги физически разложены по накопительным счетам.</small></span></label>
     <label>Дата старта учёта<input type="date" name="date" value="${C.today()}" required></label>
-    <label class="check"><input type="checkbox" name="kit"> Положить инструкции для ИИ-ассистентов и скрипт проверки</label>
-    <p class="muted small">Нужно, только если учёт за тебя будет вести ИИ (например, записывать надиктованные траты): файлы объясняют ему формат данных и что можно трогать. Без ассистентов — не нужно.</p>
+    <label class="check"><input type="checkbox" name="kit"> Инструкции для ИИ-ассистентов ${H('Нужны, только если учёт будет вести ИИ: файлы описывают формат данных и что можно менять. Добавляется скрипт проверки.')}</label>
     ${err ? `<p class="err">${esc(err)}</p>` : ''}
     <button class="btn primary" type="submit">Создать</button>
-    <p class="muted small">Ничего, кроме файлов в вашем репозитории, не создаётся. Данные никуда не отправляются.</p>
   </form>`;
 }
 
@@ -2582,15 +2621,16 @@ async function initRepo(fd) {
 // ================= Проценты =================
 
 function interestLine(a, ic) {
-  if (ic.needsDay) return `<div class="intl warn-t">${ic.rate}% · укажи число выплаты процентов в настройках счёта (карандаш)</div>`;
-  const parts = [`${ic.rate}% годовых, ${a.accrual === 'min' ? 'на минимальный остаток' : 'на ежедневный остаток'}`];
-  if (ic.tier) parts.push(`траты за ${M_SHORT[+ic.tier.ym.slice(5) - 1]} ${fmt(ic.tier.spend)}${ic.tier.next ? `, до ${ic.tier.next.rate}% ещё ${fmt(ic.tier.next.left)}` : ' — максимальная ступень'}`);
-  parts.push(`накапало с ${C.fmtDate(ic.current.from)}: <b>+${fmt(ic.current.accrued)}</b>`);
-  if (a.accrual === 'min' && ic.current.minBase != null) parts.push(`мин. остаток периода ${fmt(ic.current.minBase)}`);
-  parts.push(`≈ +${fmt(ic.perMonth)} в месяц`);
-  if (ic.nextPayout) parts.push(`выплата ${a.payout === 'daily' ? 'каждый день' : C.fmtDate(ic.nextPayout)}`);
-  if (C.interestMode(a) === 'statement') parts.push('оценка, факт — из выписки');
-  return `<div class="intl">💰 ${parts.join(' · ')}</div>`;
+  if (ic.needsDay) return `<div class="intl warn-t">${ic.rate}% · не указано число выплаты</div>`;
+  const tip = [
+    a.accrual === 'min' ? 'На минимальный остаток' : 'На ежедневный остаток',
+    `накоплено с ${C.fmtDate(ic.current.from)}`,
+    a.accrual === 'min' && ic.current.minBase != null ? `мин. остаток периода ${fmt(ic.current.minBase)}` : '',
+    ic.nextPayout ? `выплата ${a.payout === 'daily' ? 'ежедневно' : C.fmtDate(ic.nextPayout)}` : '',
+    ic.tier ? `траты за месяц ${fmt(ic.tier.spend)}${ic.tier.next ? `, до ${ic.tier.next.rate}% — ${fmt(ic.tier.next.left)}` : ''}` : '',
+    C.interestMode(a) === 'statement' ? 'оценка, факт — из выписки' : '',
+  ].filter(Boolean).join(' · ');
+  return `<div class="intl"><span>${ic.rate}%</span><b>+${fmt(ic.current.accrued)}</b><span>≈ ${fmt(ic.perMonth)}/мес</span>${H(tip)}</div>`;
 }
 
 function interestCard() {
@@ -2599,8 +2639,7 @@ function interestCard() {
   const x = ix();
   const total = list.reduce((s, p) => s + p.amount, 0);
   return `<section class="card">
-    <div class="h3row"><h3>Проценты по расчёту</h3><b class="pos">+${fmt(total)}</b></div>
-    <p class="muted small">Выплаты, которых ещё нет в учёте. Сумма посчитана по остаткам; когда придёт выписка, заменю расчёт на точную цифру банка.</p>
+    <div class="h3row"><h3>Проценты по расчёту ${H('Выплаты, которых ещё нет в учёте. Сумма посчитана по остаткам; при разборе выписки заменяется точной цифрой банка.')}</h3><b class="pos">+${fmt(total)}</b></div>
     ${list.map((p) => `<div class="fc"><span>${esc(withIco(x.acc.get(p.account)))} · ${C.fmtDate(p.date)}</span><b>+${fmt(p.amount)}</b></div>`).join('')}
     <div class="toolbar"><button class="btn primary small" data-act="int-rec">Записать</button></div>
   </section>`;
@@ -2617,9 +2656,8 @@ function tiersHTML(item) {
       ${tiers.length > 1 ? `<button type="button" class="icon-btn sm" data-act="tier-del" data-i="${i}" aria-label="Убрать ступень">${I('x')}</button>` : '<span></span>'}</div>`).join('')}
     <button type="button" class="btn link" data-act="tier-add">+ ступень</button>
     <label>Траты какого месяца<select name="tier_basis"><option value="same" ${item.tier_basis !== 'prev' ? 'selected' : ''}>этого же месяца</option><option value="prev" ${item.tier_basis === 'prev' ? 'selected' : ''}>прошлого месяца</option></select></label>
-    <div class="muted small">Чьи траты считаются:</div>
+    <div class="muted small">Чьи траты считаются ${H('Расходы с отмеченных счетов, кроме платежей по кредитам и досрочек. Первая ступень — базовая ставка.')}</div>
     <div class="chk-list">${S.config.accounts.filter((a) => !a.archived).map((a) => `<label class="check"><input type="checkbox" name="tier_accounts" value="${a.id}" ${sel.has(a.id) ? 'checked' : ''}> ${esc(withIco(a))}</label>`).join('')}</div>
-    <p class="muted small">Считаются расходы с отмеченных счетов, кроме платежей по кредитам и досрочек. Первая ступень — базовая ставка.</p>
   </div>`;
 }
 
