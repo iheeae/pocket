@@ -715,3 +715,11 @@ body:has(.hb.dragging) { user-select: none; cursor: grabbing; }
 .prj-g { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: var(--text-2); }
 .prj-g b { color: var(--text); font-weight: 600; }
 .prj-g b.pos { color: var(--pos); }
+
+/* ================= Трата из конверта другого счёта ================= */
+.xenv { margin: 10px 0 4px; padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--accent) 8%, var(--surface-2)); border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent); }
+.xenv p { margin: 0 0 8px; }
+.xenv p:last-child { margin: 8px 0 0; }
+.xenv .seg button { font-size: 13px; white-space: normal; line-height: 1.2; padding: 8px 6px; }
+.env.gap { cursor: default; border-top: 1px dashed var(--line); }
+.env.gap .env-name { color: var(--text-2); font-size: 14px; }

@@ -9,7 +9,7 @@ import * as Q from './qr.js';
 import * as B from './mascot.js';
 import { barsHTML, applyWidths, columnsSVG, attachTooltip, lineSVG, attachLineTooltip, barsSVG, legendHTML, calendarHTML } from './charts.js';
 
-const APP_VERSION = '1.16.0';
+const APP_VERSION = '1.16.1';
 const LOCK_AFTER_MS = 5 * 60 * 1000;
 
 // Защита от встраивания в чужие страницы.
@@ -120,6 +120,7 @@ document.addEventListener('change', onChange);
 document.addEventListener('input', (e) => {
   if (e.target.matches('[data-autocat]')) return autoCat(e.target.value);
   if (e.target.matches('[name=split_amt], .amount') && sheetState?.cur.split) updateSplitLeft();
+  if (e.target.matches('.txform .amount') && $('#xenv')?.innerHTML) updateXenv();
   if (!e.target.matches('.amount')) return;
   const v = e.target.value;
   const n = parseAmount(v);
@@ -746,6 +747,7 @@ function renderEnv() {
         ${single ? (g ? `<button class="env solo" data-act="env" data-id="${esc(envs[0].id)}"><span class="prog"><span class="prog-fill" data-w="${(g.pct * 100).toFixed(1)}"></span></span>
             <span class="env-sub">из ${fmtA(g.target, a.id)}${g.perPeriod ? ` · ${fmtA(g.perPeriod, a.id)} в период` : ''}</span>${goalLine(envs[0])}</button>` : '')
           : envRows(envs, R, st, true)}
+        ${gapRow(a, R)}
         ${ic ? interestLine(a, ic) : ''}
       </section>`;
     })
@@ -874,6 +876,7 @@ function drawSheet() {
   if (t.type === 'expense' || t.type === 'income') {
     fields = `
     ${t.split ? '' : `<div class="catgrid">${cats.map((c) => `<label class="chip"><input type="radio" name="category" value="${c.id}" ${t.category === c.id ? 'checked' : ''} ${isLoanCat(c.id) ? 'data-redraw-cat' : ''}><span>${esc(withIco(c))}</span></label>`).join('')}<button type="button" class="chip addchip" data-act="cat-quick" data-kind="${kind}">+ Категория</button></div>`}
+    ${t.type === 'expense' && !t.split ? `<div id="xenv">${xenvHTML(t)}</div>` : ''}
     ${t.type === 'expense' && isLoanCat(t.category) && activeLoans().length ? `<div class="row2">
       <label>Кредит<select name="loan">${activeLoans().map((l) => `<option value="${l.id}" ${t.loan === l.id ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label>
       <label>Платёж<select name="prepay"><option value="">по графику</option><option value="term" ${t.prepay === 'term' ? 'selected' : ''}>досрочно: срок</option><option value="payment" ${t.prepay === 'payment' ? 'selected' : ''}>досрочно: платёж</option></select></label>
@@ -1074,8 +1077,9 @@ function cleanTx(t) {
   for (const k of keep) if (t[k] !== undefined && t[k] !== '') out[k] = t[k];
   if (t.rate && t.type !== 'alloc') out.rate = t.rate;
   if (t.type === 'transfer' && t.to_amount) out.to_amount = t.to_amount;
-  // конверт расхода берём из категории; явный оставляем только если его поставил помощник
-  if ((t.type === 'expense' || t.type === 'income') && sheetState?.orig?.envelope === undefined) delete out.envelope;
+  // конверт расхода берём из категории; явный оставляем, если его поставил помощник или выбрано «из свободных денег счёта»
+  const freeChosen = t.type === 'expense' && out.envelope && out.envelope === C.defaultEnvelope(S.config, t.account) && xenvInfo({ ...t, envelope: undefined });
+  if ((t.type === 'expense' || t.type === 'income') && sheetState?.orig?.envelope === undefined && !freeChosen) delete out.envelope;
   if (t.type === 'transfer' && t.budget === false) {
     delete out.envelope;
     delete out.to_envelope;
@@ -1214,6 +1218,13 @@ function onClick(e) {
   if (act.startsWith('cfg-')) return cfgAction(act, b);
   if (act === 'loan' || act.startsWith('loan-')) return loanAction(act, b);
   if (act === 'debt-open') return debtSheet(b.dataset.id);
+  if (act === 'xenv') {
+    readSheetSafe();
+    const t = sheetState.cur;
+    t.envelope = b.dataset.k === 'free' ? C.defaultEnvelope(S.config, t.account || defAcc()) : undefined;
+    $('#xenv').innerHTML = xenvHTML(t);
+    return;
+  }
   if (act === 'prj-new') return prjSheet(null);
   if (act === 'prj-open') return prjSheet(b.dataset.id);
   if (act === 'prj-op') {
@@ -1527,6 +1538,11 @@ function onChange(e) {
     const was = isLoanCat(sheetState.cur.category);
     readSheetSafe();
     if (was !== isLoanCat(sheetState.cur.category)) drawSheet();
+    else updateXenv();
+    return;
+  }
+  if (e.target.matches('.txform select[name=account], .txform select[name=project]') && !e.target.matches('[data-redraw]')) {
+    updateXenv();
     return;
   }
   if (e.target.matches('[data-cfg-redraw]')) {
@@ -2787,6 +2803,61 @@ function statusLine(e, st) {
   else if (st.balance <= 0 && st.spent) parts.push('<span class="neg">закончились</span>');
   const bar = st.limit ? `<span class="prog ${st.over ? 'over' : ''}"><span class="prog-fill" data-w="${Math.min(100, (st.spent / st.limit) * 100).toFixed(1)}"></span></span>` : '';
   return `${bar}${parts.length ? `<span class="env-sub">${parts.join(' · ')}</span>` : ''}`;
+}
+
+// ---------- трата с одного счёта из конверта на другом счёте ----------
+// Категория тратит конверт, который лежит на другом счёте, — спросить, из чего тратить.
+function xenvInfo(t) {
+  if (t.type !== 'expense' || !t.category || t.project) return null;
+  const acc = t.account || defAcc();
+  const catEnv = C.envelopeForExpense(S.config, { ...t, envelope: undefined });
+  const x = ix();
+  const env = x.env.get(catEnv);
+  if (!env || env.account === acc) return null;
+  const free = C.defaultEnvelope(S.config, acc);
+  return { env, envAcc: x.acc.get(env.account), acc: x.acc.get(acc), free, freeEnv: x.env.get(free), useFree: t.envelope === free };
+}
+
+function xenvHTML(t) {
+  const i = xenvInfo(t);
+  if (!i) return '';
+  const amt = t.amount > 0 ? fmt(t.amount) : 'сумму';
+  const freeName = i.freeEnv?.type === 'unalloc' ? `свободных денег «${i.acc.name}»` : `конверта «${i.freeEnv?.name}»`;
+  const freeAcc = i.freeEnv?.type === 'unalloc' ? `свободные деньги счёта «${i.acc.name}»` : `конверт «${i.freeEnv?.name}»`;
+  return `<div class="xenv">
+    <p class="small">Конверт ${esc(withIco(i.env))} лежит на счёте «${esc(i.envAcc.name)}», а оплата идёт со счёта «${esc(i.acc.name)}».</p>
+    <div class="seg seg2">
+      <button type="button" class="${i.useFree ? '' : 'on'}" data-act="xenv" data-k="cat">Из конверта «${esc(i.env.name)}»</button>
+      <button type="button" class="${i.useFree ? 'on' : ''}" data-act="xenv" data-k="free">Из ${esc(freeName)}</button>
+    </div>
+    <p class="muted small">${i.useFree ? `Конверт «${esc(i.env.name)}» не тронется — трата уменьшит ${esc(freeAcc)}.` : `Потом перевести ${amt} со счёта «${esc(i.envAcc.name)}» на счёт «${esc(i.acc.name)}» — на обзоре будет напоминание.`}</p>
+  </div>`;
+}
+
+function updateXenv() {
+  const box = $('#xenv');
+  if (!box || !sheetState) return;
+  readSheetSafe();
+  // выбор «из свободных» действует только пока конверт категории на другом счёте
+  const t = sheetState.cur;
+  const i = xenvInfo({ ...t, envelope: undefined });
+  if (!i && t.envelope && t.envelope === C.defaultEnvelope(S.config, t.account || defAcc())) t.envelope = undefined;
+  const was = !!box.innerHTML;
+  box.innerHTML = xenvHTML(t);
+  if (!was && box.innerHTML) setTimeout(() => box.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 50);
+}
+
+function gapRow(a, R) {
+  const g = R.gaps.find((x) => x.account === a.id);
+  if (!g) return '';
+  const x = ix();
+  const inc = R.settle.filter((m) => m.to === a.id).map((m) => `«${x.acc.get(m.from)?.name}»`);
+  const out = R.settle.filter((m) => m.from === a.id).map((m) => `«${x.acc.get(m.to)?.name}»`);
+  const label = g.diff < 0 ? `Ждёт перевода${inc.length ? ` из ${inc.join(', ')}` : ''}` : `Перевести${out.length ? ` на ${out.join(', ')}` : ' на другие счета'}`;
+  const tip = g.diff < 0
+    ? 'С этого счёта оплачено то, что относится к конвертам других счетов. Конверты здесь целы, но денег на счёте пока меньше на эту сумму — до перевода.'
+    : 'С других счетов оплачено то, что относится к конвертам этого счёта. Деньги здесь пока лежат лишние — их нужно перевести туда, откуда платили.';
+  return `<div class="env gap"><span class="env-name">⇄ ${label} ${H(tip)}</span><span class="env-val ${g.diff < 0 ? 'neg' : ''}">${fmtA(g.diff, a.id, { sign: true })}</span></div>`;
 }
 
 // ---------- напоминания о платежах ----------
