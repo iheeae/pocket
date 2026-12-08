@@ -90,7 +90,8 @@
   "ui": { "home": [ { "id": "envs", "on": true } ] }, // порядок и видимость блоков главного экрана (правит приложение)
   "saved_reports": [ { "id": "r1", "name": "Еда за полгода", "tab": "tables", "range": "6m" } ], // сохранённые виды отчётов (правит приложение)
   "projects":   [ { "id": "misha", "name": "Инфра для Миши", "client": "Миша", "price": 5000, "envelope": "prj_misha", "account": "card",
-                    "category": "side", "status": "active|done", "done": "2026-12-20" } ], // заказы: у каждого свой конверт (type: "project")
+                    "category": "side", "status": "active|done", "done": "2026-12-20",
+                    "hide_total": true } ], // hide_total — деньги заказа не входят во «Всего денег» на обзоре // заказы: у каждого свой конверт (type: "project")
   "debts":      [ { "id": "petya", "name": "Петя", "start": 0, "note": "", "archived": true } ], // люди: start — долг до начала учёта (+ мне должны, − я должен)
   "templates":  [ { "id": "metro", "name": "Метро", "type": "expense", "amount": 90, "category": "transit", "account": "card" } ]
 }

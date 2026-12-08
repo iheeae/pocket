@@ -9,7 +9,7 @@ import * as Q from './qr.js';
 import * as B from './mascot.js';
 import { barsHTML, applyWidths, columnsSVG, attachTooltip, lineSVG, attachLineTooltip, barsSVG, legendHTML, calendarHTML } from './charts.js';
 
-const APP_VERSION = '1.15.2';
+const APP_VERSION = '1.16.0';
 const LOCK_AFTER_MS = 5 * 60 * 1000;
 
 // Защита от встраивания в чужие страницы.
@@ -500,6 +500,9 @@ function renderHome() {
   const t = C.totals(rt, ps, C.today());
   const ds = C.debtStatus(S.config, bt);
   const owedBy = C.projectStatus(S.config, tx).filter((p) => p.status !== 'done').reduce((s, p) => s + (p.owed || 0), 0);
+  // деньги заказов, которые не считаем своими
+  const hidden = Math.max(0, (S.config.projects || []).filter((p) => p.status !== 'done' && p.hide_total).reduce((s, p) => s + (R.budget[p.envelope] || 0), 0));
+  const total = Math.round((R.total - hidden) * 100) / 100;
   const qs = tx.filter((t) => t.q && !t.a);
   const nz = (e) => Math.abs(R.budget[e.id] || 0) >= 1;
 
@@ -537,7 +540,8 @@ function renderHome() {
   ${dueBanner()}
   <section class="hero">
     <div class="label">Всего денег</div>
-    <div class="big"><span data-count="${R.total}">${fmt(R.total)}</span></div>
+    <div class="big"><span data-count="${total}">${fmt(total)}</span></div>
+    ${hidden ? `<div class="sub muted">без ${fmt(hidden)} на заказах ${H('Деньги заказов с галкой «Не учитывать во „Всего денег“» лежат на счетах, но в итог не входят, чтобы случайно их не потратить. Настраивается в карточке заказа.')}</div>` : ''}
     <div class="sub">Период с ${C.fmtDate(ps)}: потрачено <b>${fmt(t.expense)}</b>${t.income ? ` · пришло <b>${fmt(t.income)}</b>` : ''}</div>
     ${ds.owedToMe || ds.iOwe || owedBy ? `<button class="sub link-sub" data-act="nav" data-view="loans">${[ds.owedToMe ? `мне должны <b>${fmt(ds.owedToMe)}</b>` : '', owedBy ? `по заказам ждать <b>${fmt(owedBy)}</b>` : '', ds.iOwe ? `я должен <b>${fmt(ds.iOwe)}</b>` : ''].filter(Boolean).join(' · ')}</button>` : ''}
   </section>
@@ -2156,7 +2160,7 @@ function projectsCard(tx) {
     <h3>Заказы ${H('Деньги заказа лежат в своём конверте и тратятся только на него. Пока заказ не завершён, в отчётах они не считаются доходом. «Завершить» — остаток переходит в свободные деньги, а прибыль заказа одной суммой попадает в доходы.')}</h3>
     ${owed ? `<div class="tiles two"><div class="tile"><span>Ждать оплат</span><b class="pos">${fmt(owed)}</b></div><div class="tile"><span>На конвертах заказов</span><b>${fmt(act.reduce((s, p) => s + p.balance, 0))}</b></div></div>` : ''}
     ${act.map((p) => `<button class="prj" data-act="prj-open" data-id="${esc(p.id)}">
-      <span class="prj-h"><b>${esc(p.name)}</b><span class="muted small">${p.price ? `цена ${fmt(p.price)}` : 'цена не указана'}</span></span>
+      <span class="prj-h"><b>${esc(p.name)}</b><span class="muted small">${p.price ? `цена ${fmt(p.price)}` : 'цена не указана'}${p.hide_total ? ' · не в итоге' : ''}</span></span>
       ${p.price ? `<span class="prog"><span class="prog-fill" data-w="${Math.min(100, (p.received / p.price) * 100).toFixed(1)}"></span></span>` : ''}
       <span class="prj-g"><span>получено <b>${fmt(p.received)}</b></span><span>потрачено <b>${fmt(p.spent)}</b></span><span>осталось <b>${fmt(p.balance)}</b></span>${p.owed ? `<span>ждать <b class="pos">${fmt(p.owed)}</b></span>` : ''}</span>
     </button>`).join('') || '<p class="muted small">Активных заказов нет.</p>'}
@@ -2189,6 +2193,7 @@ function prjSheet(id) {
         <label>Заказчик<input name="client" value="${esc(p?.client || '')}" maxlength="40"></label>
         <label><span class="lt">Цена, ₽ ${H('Сколько всего должен заплатить заказчик. Можно поменять, если договорились о доплате. Пусто — цена не указана.')}</span><input name="price" inputmode="decimal" value="${esc(p?.price ?? '')}"></label>
       </div>
+      <label class="check"><input type="checkbox" name="hide_total" ${p ? (p.hide_total ? 'checked' : '') : 'checked'}> Не учитывать во «Всего денег» ${H('Пока заказ идёт, его деньги не входят в итог на обзоре — чтобы не начать их тратить. На счёте и в конверте заказа они видны как обычно.')}</label>
       ${p ? '' : `<div class="row2">
         <label>Счёт<select name="account">${accOptions(defAcc())}</select></label>
         <label>Категория дохода<select name="category">${inCats.map((c) => `<option value="${c.id}" ${c.id === defCat ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
@@ -2202,7 +2207,7 @@ async function prjSubmit(f, fd) {
   const id = f.dataset.id;
   const name = fd.get('name').trim();
   const price = parseAmount(fd.get('price') || '');
-  const base = { name, client: (fd.get('client') || '').trim() || undefined, price: Number.isFinite(price) && price > 0 ? price : undefined };
+  const base = { name, client: (fd.get('client') || '').trim() || undefined, price: Number.isFinite(price) && price > 0 ? price : undefined, hide_total: fd.get('hide_total') ? true : undefined };
   await busy(async () => {
     if (id) {
       await saveConfig((d) => ({ ...d, projects: d.projects.map((p) => (p.id === id ? { ...p, ...base } : p)), envelopes: d.envelopes.map((e) => (e.id === d.projects.find((p) => p.id === id).envelope ? { ...e, name: `Заказ: ${name}` } : e)) }), `заказ «${name}»`);
