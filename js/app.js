@@ -9,7 +9,7 @@ import * as Q from './qr.js';
 import * as B from './mascot.js';
 import { barsHTML, applyWidths, columnsSVG, attachTooltip, lineSVG, attachLineTooltip, barsSVG, legendHTML, calendarHTML } from './charts.js';
 
-const APP_VERSION = '1.16.5';
+const APP_VERSION = '1.16.6';
 const LOCK_AFTER_MS = 5 * 60 * 1000;
 
 // Защита от встраивания в чужие страницы.
@@ -578,9 +578,13 @@ function periodLine(tx, ps, t) {
     ? `Период с ${C.fmtDate(ps)} — ${esc((cat?.name || 'доход').toLowerCase())} <b>${fmt(start.amount)}</b>`
     : `Период с ${C.fmtDate(ps)} (начало учёта)`;
   const more = C.round2(t.income - (start?.amount || 0));
+  const debts = tx.filter((x) => x.type === 'debt' && x.date >= ps && x.date <= C.today());
+  const gave = C.round2(debts.filter((x) => x.dir === 'give').reduce((a, x) => a + x.amount, 0));
+  const took = C.round2(debts.filter((x) => x.dir === 'take').reduce((a, x) => a + x.amount, 0));
   return `<div class="sub">${head}${more > 0 ? ` · ещё пришло <b>${fmt(more)}</b>` : ''}</div>
     <button class="sub link-sub" data-act="period-exp" data-d="${ps}">Потрачено за период: <b>${fmt(t.expense)}</b> ›</button>
-    <div class="sub muted small">только покупки и платежи — без переводов между своими счетами, долгов и денег заказов</div>`;
+    ${gave || took ? `<button class="sub link-sub" data-act="nav" data-view="loans">${gave ? `Отдано в долги: <b>${fmt(gave)}</b>` : ''}${gave && took ? ' · ' : ''}${took ? `взято в долг: <b>${fmt(took)}</b>` : ''} ›</button>` : ''}
+    <div class="sub muted small">потрачено — покупки и платежи; переводы между своими счетами и деньги заказов не входят${gave || took ? ', долги — отдельной строкой' : ''}</div>`;
 }
 
 function homeOrder() {
