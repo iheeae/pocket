@@ -9,7 +9,7 @@ import * as Q from './qr.js';
 import * as B from './mascot.js';
 import { barsHTML, applyWidths, columnsSVG, attachTooltip, lineSVG, attachLineTooltip, barsSVG, legendHTML, calendarHTML } from './charts.js';
 
-const APP_VERSION = '1.17.2';
+const APP_VERSION = '1.17.3';
 const LOCK_AFTER_MS = 5 * 60 * 1000;
 
 // Защита от встраивания в чужие страницы.
@@ -2213,7 +2213,7 @@ function renderLoans() {
     return `<button class="card loan" data-act="loan" data-id="${esc(l.id)}">
       <div class="loan-h"><b>${esc(l.name)}</b><span class="muted small">${esc(l.bank || '')}</span></div>
       <div class="loan-bal"><span data-count="${owe(l, c)}">${fmt(owe(l, c))}</span></div>
-      ${c.balance > 0 && l.rate ? `<div class="muted small">долг ${fmt(c.balance)} + проценты на сегодня ${fmt(C.round2(owe(l, c) - c.balance))} — как в банке</div>` : ''}
+      ${c.balance > 0 && l.rate ? `<div class="muted small">долг ${fmt(c.balance)} + проценты на сегодня ${fmt(C.round2(owe(l, c) - c.balance))}</div>` : ''}
       <span class="prog"><span class="prog-fill" data-w="${(pct * 100).toFixed(1)}"></span></span>
       <div class="loan-grid">
         <span>Ставка<b>${l.rate}%</b></span>
