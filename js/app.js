@@ -9,7 +9,7 @@ import * as Q from './qr.js';
 import * as B from './mascot.js';
 import { barsHTML, applyWidths, columnsSVG, attachTooltip, lineSVG, attachLineTooltip, barsSVG, legendHTML, calendarHTML } from './charts.js';
 
-const APP_VERSION = '1.16.4';
+const APP_VERSION = '1.16.5';
 const LOCK_AFTER_MS = 5 * 60 * 1000;
 
 // Защита от встраивания в чужие страницы.
@@ -543,7 +543,7 @@ function renderHome() {
     <div class="label">Всего денег</div>
     <div class="big"><span data-count="${total}">${fmt(total)}</span></div>
     ${hidden ? `<div class="sub muted">без ${fmt(hidden)} на заказах ${H('Деньги заказов с галкой «Не учитывать во „Всего денег“» лежат на счетах, но в итог не входят, чтобы случайно их не потратить. Настраивается в карточке заказа.')}</div>` : ''}
-    <div class="sub">Период с ${C.fmtDate(ps)}: потрачено <b>${fmt(t.expense)}</b>${t.income ? ` · пришло <b>${fmt(t.income)}</b>` : ''}</div>
+    ${periodLine(tx, ps, t)}
     ${ds.owedToMe || ds.iOwe || owedBy ? `<button class="sub link-sub" data-act="nav" data-view="loans">${[ds.owedToMe ? `мне должны <b>${fmt(ds.owedToMe)}</b>` : '', owedBy ? `по заказам ждать <b>${fmt(owedBy)}</b>` : '', ds.iOwe ? `я должен <b>${fmt(ds.iOwe)}</b>` : ''].filter(Boolean).join(' · ')}</button>` : ''}
   </section>
   ${qs.length ? `<button class="card alert" data-act="nav" data-view="q"><span class="badge warn">?</span> Есть вопросы по операциям: <b>${qs.length}</b></button>` : ''}
@@ -568,6 +568,20 @@ const HOME_BLOCKS = [
   ['accounts', 'Остатки на счетах', 'Сколько денег на каждом счёте', false],
 ];
 const HOME_INFO = Object.fromEntries(HOME_BLOCKS.map(([id, name, desc]) => [id, { name, desc }]));
+
+// строка периода на обзоре: с какого дохода период, сколько потрачено (нажатие — список трат)
+function periodLine(tx, ps, t) {
+  const min = S.config.period_income_min ?? 20000;
+  const start = C.sortTx(tx).filter((x) => x.type === 'income' && x.amount >= min && x.date === ps).pop();
+  const cat = start && ix().cat.get(start.category);
+  const head = start
+    ? `Период с ${C.fmtDate(ps)} — ${esc((cat?.name || 'доход').toLowerCase())} <b>${fmt(start.amount)}</b>`
+    : `Период с ${C.fmtDate(ps)} (начало учёта)`;
+  const more = C.round2(t.income - (start?.amount || 0));
+  return `<div class="sub">${head}${more > 0 ? ` · ещё пришло <b>${fmt(more)}</b>` : ''}</div>
+    <button class="sub link-sub" data-act="period-exp" data-d="${ps}">Потрачено за период: <b>${fmt(t.expense)}</b> ›</button>
+    <div class="sub muted small">только покупки и платежи — без переводов между своими счетами, долгов и денег заказов</div>`;
+}
 
 function homeOrder() {
   const saved = S.config.ui?.home || [];
@@ -1417,6 +1431,10 @@ function onClick(e) {
     }
     case 'tagf':
       S.filter = { tag: b.dataset.id, ...rangeFilter() };
+      go('ops');
+      break;
+    case 'period-exp':
+      S.filter = { type: 'expense', from: b.dataset.d };
       go('ops');
       break;
     case 'day':
