@@ -9,7 +9,7 @@ import * as Q from './qr.js';
 import * as B from './mascot.js';
 import { barsHTML, applyWidths, columnsSVG, attachTooltip, lineSVG, attachLineTooltip, barsSVG, legendHTML, calendarHTML } from './charts.js';
 
-const APP_VERSION = '1.17.0';
+const APP_VERSION = '1.17.1';
 const LOCK_AFTER_MS = 5 * 60 * 1000;
 
 // Защита от встраивания в чужие страницы.
@@ -1260,6 +1260,15 @@ function onClick(e) {
   if (act.startsWith('cfg-')) return cfgAction(act, b);
   if (act === 'loan' || act.startsWith('loan-')) return loanAction(act, b);
   if (act === 'debt-open') return debtSheet(b.dataset.id);
+  if (act === 'debt-close') {
+    const id = b.dataset.id, close = b.dataset.k === 'close';
+    return busy(async () => {
+      await saveConfig((d) => ({ ...d, debts: (d.debts || []).map((x) => (x.id === id ? { ...x, archived: close || undefined } : x)) }), close ? 'долг закрыт' : 'долг открыт снова');
+      closeSheet();
+      toast(close ? 'Долг закрыт' : 'Долг снова открыт');
+      rerender();
+    });
+  }
   if (act === 'xenv') {
     readSheetSafe();
     const t = sheetState.cur;
@@ -2323,11 +2332,13 @@ async function prjDone(id) {
 function peopleCard(tx, title = 'Люди') {
   const ds = C.debtStatus(S.config, C.toBase(S.config, tx, S.rates));
   const list = ds.list.filter((d) => !d.archived || Math.abs(d.balance) >= 0.01);
+  const closed = ds.list.filter((d) => d.archived && Math.abs(d.balance) < 0.01);
   return `<section class="card">
     <h3>${title} ${H('Кто кому сколько должен. Долги не попадают в траты и доходы. «Отдал» — дал в долг или вернул свой, «Получил» — взял в долг или вернули мне.')}</h3>
     ${ds.owedToMe || ds.iOwe ? `<div class="tiles two"><div class="tile"><span>Мне должны</span><b class="${ds.owedToMe ? 'pos' : ''}">${fmt(ds.owedToMe)}</b></div><div class="tile"><span>Я должен</span><b class="${ds.iOwe ? 'neg' : ''}">${fmt(ds.iOwe)}</b></div></div>` : ''}
     ${list.map((d) => `<button class="cfg-link" data-act="debt-open" data-id="${esc(d.id)}"><span>${esc(d.name)}</span><span class="${d.balance > 0 ? 'pos' : d.balance < 0 ? 'neg' : 'muted'}">${Math.abs(d.balance) < 0.01 ? 'в расчёте' : d.balance > 0 ? `должен мне ${fmt(d.balance)}` : `я должен ${fmt(-d.balance)}`}</span><span class="chev">›</span></button>`).join('') || '<p class="muted small">Долгов нет.</p>'}
     <div class="toolbar"><button class="btn" data-act="add" data-type="debt">+ Долг</button></div>
+    ${closed.length ? `<details><summary class="muted small">Закрытые: ${closed.length}</summary>${closed.map((d) => `<button class="cfg-link" data-act="debt-open" data-id="${esc(d.id)}"><span>${esc(d.name)}</span><span class="muted">закрыт</span><span class="chev">›</span></button>`).join('')}</details>` : ''}
   </section>`;
 }
 
@@ -2338,16 +2349,18 @@ function debtSheet(id) {
   openSheet(`<form data-form="debt" data-id="${esc(id)}" class="cfgform" autocomplete="off">
     <div class="sheet-h"><b>${esc(d.name)}</b><button type="button" class="btn link" data-act="sheet-close">Закрыть</button></div>
     <p class="big-line ${d.balance > 0 ? 'pos' : d.balance < 0 ? 'neg' : ''}">${Math.abs(d.balance) < 0.01 ? 'В расчёте' : d.balance > 0 ? `Должен мне ${fmt(d.balance)}` : `Я должен ${fmt(-d.balance)}`}</p>
-    <div class="toolbar">
+    ${d.archived ? `<p class="muted small">Долг закрыт.</p><div class="toolbar"><button type="button" class="btn" data-act="debt-close" data-id="${esc(id)}" data-k="open">Открыть снова</button></div>` : `<div class="toolbar">
       <button type="button" class="btn" data-act="debt-op" data-id="${esc(id)}" data-k="give">Отдал</button>
       <button type="button" class="btn" data-act="debt-op" data-id="${esc(id)}" data-k="take">Получил</button>
+      ${Math.abs(d.balance) < 0.01 ? `<button type="button" class="btn primary" data-act="debt-close" data-id="${esc(id)}" data-k="close">Закрыть долг</button>` : ''}
     </div>
+    ${Math.abs(d.balance) >= 0.01 ? '<p class="muted small">Закрыть долг можно, когда он погашен полностью.</p>' : ''}`}
     ${d.ops.length ? `<div class="list">${[...d.ops].reverse().map((t) => txRow(t, { date: true })).join('')}</div>` : ''}
     <details><summary class="muted small">Изменить</summary>
       <label>Имя<input name="name" value="${esc(d.name)}" maxlength="40" required></label>
       <label><span class="lt">Долг до начала учёта, ₽ ${H('Плюс — мне должны, минус — я должен. Если долг возник уже в учёте, оставьте 0.')}</span><input name="start" inputmode="decimal" value="${esc(d.start ?? '')}" placeholder="0"></label>
       <label>Заметка<input name="note" value="${esc(d.note || '')}" maxlength="200"></label>
-      <label class="check"><input type="checkbox" name="archived" ${d.archived ? 'checked' : ''}> В архив</label>
+      <label class="check"><input type="checkbox" name="archived" ${d.archived ? 'checked' : ''}> Закрыт</label>
       <div class="sheet-actions"><button class="btn primary grow" type="submit">Сохранить</button></div>
     </details>
   </form>`);
@@ -2653,6 +2666,11 @@ function renderCharts() {
   const t = C.totals(tx, from, to), tp = ok ? C.totals(tx, pf, pt) : { income: null, expense: null };
   const days = C.daysBetween(from, to).length, pdays = C.daysBetween(pf, pt).length;
   const save = t.income ? Math.round((t.net / t.income) * 100) : null;
+  const dtx = tx.filter((r) => r.type === 'debt' && C.inRange(r, from, to));
+  const gave = C.round2(dtx.filter((r) => r.dir === 'give').reduce((a, r) => a + r.amount, 0));
+  const took = C.round2(dtx.filter((r) => r.dir === 'take').reduce((a, r) => a + r.amount, 0));
+  const debtNet = C.round2(took - gave);
+  const net = C.round2(t.net + debtNet);
   const curMonth = to === C.today() && from >= C.today().slice(0, 8) + '01';
   const fc = curMonth ? C.monthForecast(tx) : null;
   const x = ix();
@@ -2683,7 +2701,7 @@ function renderCharts() {
   <div class="tiles">
     <div class="tile"><span>Пришло</span><b>${fmt(t.income)}</b>${dlt(t.income, tp.income, true)}</div>
     <div class="tile"><span>Потрачено</span><b>${fmt(t.expense)}</b>${dlt(t.expense, tp.expense)}</div>
-    <div class="tile"><span>Итог</span><b class="${t.net < 0 ? 'neg' : 'pos'}">${C.fmtMoney(t.net, { sign: true })}</b></div>
+    <div class="tile"><span>Итог ${H('Пришло − потрачено ± долги. Возврат долга не трата, но деньги ушли — поэтому в итоге он учтён.')}</span><b class="${net < 0 ? 'neg' : 'pos'}">${C.fmtMoney(net, { sign: true })}</b>${debtNet ? `<small class="muted">в т. ч. долги ${C.fmtMoney(debtNet, { sign: true })}</small>` : ''}</div>
     <div class="tile"><span>Сбережения</span><b>${save == null ? '—' : save + '%'}</b><small class="muted">от дохода</small></div>
     <div class="tile"><span>В среднем в день</span><b>${fmt(t.expense / days)}</b>${dlt(t.expense / days, ok ? tp.expense / pdays : null)}</div>
     ${fc ? `<div class="tile"><span>Прогноз на месяц</span><b>${fmt(fc.projected)}</b><small class="muted">при таком темпе</small></div>`
@@ -3489,7 +3507,10 @@ function exportXlsx() {
   const bym = [['Месяц', 'Доходы', 'Расходы', 'Итог'], ...months.map((m, i) => [m, inc[i].value, exp[i].value, Math.round((inc[i].value - exp[i].value) * 100) / 100])];
   const R = C.compute(S.config, allTx());
   const env = [['Счёт', 'Конверт', 'Остаток'], ...S.config.accounts.flatMap((a) => [[a.name, '', R.money[a.id] || 0], ...[...x.env.values()].filter((e) => e.account === a.id && (R.budget[e.id] || 0) !== 0).map((e) => ['', e.name, R.budget[e.id]])])];
-  const summary = [['Показатель', 'Значение'], ['Период', `${from} — ${to}`], ['Пришло', tot.income], ['Потрачено', tot.expense], ['Итог', tot.net], ['Всего денег сейчас', R.total]];
+  const xd = bt.filter((r) => r.type === 'debt' && C.inRange(r, from, to));
+  const xg = Math.round(xd.filter((r) => r.dir === 'give').reduce((a, r) => a + r.amount, 0) * 100) / 100;
+  const xt = Math.round(xd.filter((r) => r.dir === 'take').reduce((a, r) => a + r.amount, 0) * 100) / 100;
+  const summary = [['Показатель', 'Значение'], ['Период', `${from} — ${to}`], ['Пришло', tot.income], ['Потрачено', tot.expense], ['Отдано в долги', xg], ['Взято в долг', xt], ['Итог (с долгами)', Math.round((tot.net - xg + xt) * 100) / 100], ['Всего денег сейчас', R.total]];
   const blob = makeXlsx([
     { name: 'Сводка', rows: summary, widths: [24, 22] },
     { name: 'Операции', rows: ops, widths: [11, 14, 12, 20, 14, 14, 18, 30, 16] },
