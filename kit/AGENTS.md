@@ -87,7 +87,7 @@
   "recurring":  [ { "id": "vps", "name": "VPS", "amount": 899, "day": 4, "category": "hosting", "account": "card", "match": "VPS",
                     "bank": "Тинькофф", "pay_url": "https://…" } ], // bank/pay_url — для кнопки «Оплатить» в напоминании; pay_url — https://… или приложение на Android: intent://#Intent;package=<id приложения>;S.browser_fallback_url=<https-адрес, urlencoded>;end
   "rules":      [ { "match": "лавка", "category": "delivery", "account": "card" } ], // автокатегория по тексту комментария
-  "ui": { "home": [ { "id": "envs", "on": true } ] }, // порядок и видимость блоков главного экрана (правит приложение)
+  "ui": { "home": [ { "id": "envs", "on": true } ], "pay_buttons": false }, // порядок и видимость блоков главного экрана; pay_buttons: false — без кнопки «Оплатить» (правит приложение)
   "saved_reports": [ { "id": "r1", "name": "Еда за полгода", "tab": "tables", "range": "6m" } ], // сохранённые виды отчётов (правит приложение)
   "projects":   [ { "id": "misha", "name": "Инфра для Миши", "client": "Миша", "price": 5000, "envelope": "prj_misha", "account": "card",
                     "category": "side", "status": "active|done", "done": "2026-12-20",

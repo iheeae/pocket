@@ -9,7 +9,7 @@ import * as Q from './qr.js';
 import * as B from './mascot.js';
 import { barsHTML, applyWidths, columnsSVG, attachTooltip, lineSVG, attachLineTooltip, barsSVG, legendHTML, calendarHTML } from './charts.js';
 
-const APP_VERSION = '1.16.3';
+const APP_VERSION = '1.16.4';
 const LOCK_AFTER_MS = 5 * 60 * 1000;
 
 // Защита от встраивания в чужие страницы.
@@ -584,8 +584,14 @@ function renderCfgHome() {
     <p class="muted small">Плашка об оплате, «Всего денег» и вопросы по операциям всегда наверху. Порядок — перетаскиванием за ⠿.</p>
     <div id="home-list">${homeListHTML()}</div>
     <div class="toolbar"><button class="btn link" data-act="home-reset">Вернуть как было</button></div>
+  </section>
+  <section class="card home-cfg">
+    <div class="hb"><span class="hb-t"><b>Кнопка «Оплатить»</b><span class="muted small">В плашке об оплате: ссылка на сайт или приложение для платежа</span></span>
+    <button type="button" class="sw ${payButtonsOn() ? 'on' : ''}" data-act="pay-btn" role="switch" aria-checked="${payButtonsOn()}" aria-label="${payButtonsOn() ? 'Скрыть' : 'Показать'}"><i></i></button></div>
   </section>`;
 }
+
+const payButtonsOn = () => S.config.ui?.pay_buttons !== false;
 
 function homeListHTML() {
   const on = S.homeDraft.filter((b) => b.on), off = S.homeDraft.filter((b) => !b.on);
@@ -1282,6 +1288,12 @@ function onClick(e) {
     // включённый блок встаёт в конец показываемых
     S.homeDraft = [...S.homeDraft.filter((x) => x.on && x !== it), ...(it.on ? [it] : []), ...S.homeDraft.filter((x) => !x.on)];
     return homeChanged();
+  }
+  if (act === 'pay-btn') {
+    const on = !payButtonsOn();
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-checked', String(on));
+    return saveConfig((d) => ({ ...d, ui: { ...(d.ui || {}), pay_buttons: on } }), on ? 'кнопка «Оплатить» включена' : 'кнопка «Оплатить» выключена').catch(fail);
   }
   if (act === 'home-reset') {
     S.homeDraft = HOME_BLOCKS.map(([id, , , on]) => ({ id, on }));
@@ -2905,7 +2917,7 @@ function dueBanner() {
     <h3>${urgent ? (list[0].days < 0 ? 'Просрочен платёж' : 'Оплатить сегодня') : 'Скоро платёж'}</h3>
     ${list.map((u) => `<div class="due-row ${u.days < 0 ? 'od' : u.days === 0 ? 'today' : ''}">
       <span class="due-t"><b>${esc(u.name)}</b><span class="small">${fmt(u.amount)} · ${when(u.days)}</span></span>
-      <span class="due-b">${u.url ? `<a class="btn small primary" href="${esc(u.url)}" target="_blank" rel="noopener noreferrer">Оплатить</a>` : ''}<button class="btn small" data-act="upc-pay" data-kind="${u.kind}" data-id="${esc(u.id)}" data-date="${u.date}">Оплачено</button></span>
+      <span class="due-b">${u.url && payButtonsOn() ? `<a class="btn small primary" href="${esc(u.url)}" target="_blank" rel="noopener noreferrer">Оплатить</a>` : ''}<button class="btn small" data-act="upc-pay" data-kind="${u.kind}" data-id="${esc(u.id)}" data-date="${u.date}">Оплачено</button></span>
     </div>`).join('')}
   </section>`;
 }
