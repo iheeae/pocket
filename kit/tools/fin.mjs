@@ -78,7 +78,7 @@ function check() {
       if (t.tags !== undefined && !(Array.isArray(t.tags) && t.tags.every((g) => typeof g === 'string' && g && !g.startsWith('#')))) errs.push(`${where}: tags — массив строк без #`);
       if (t.prepay !== undefined && !['term', 'payment'].includes(t.prepay)) errs.push(`${where}: prepay только term или payment`);
       if (t.loan !== undefined && !(config.loans || []).some((l) => l.id === t.loan)) errs.push(`${where}: неизвестный кредит ${t.loan}`);
-      if (typeof t.amount === 'number' && Math.round(t.amount * 100) !== t.amount * 100) errs.push(`${where}: больше двух знаков после точки`);
+      if (typeof t.amount === 'number' && Math.abs(Math.round(t.amount * 100) - t.amount * 100) > 1e-6) errs.push(`${where}: больше двух знаков после точки`);
       all.push(t);
     }
   }

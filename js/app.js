@@ -9,7 +9,7 @@ import * as Q from './qr.js';
 import * as B from './mascot.js';
 import { barsHTML, applyWidths, columnsSVG, attachTooltip, lineSVG, attachLineTooltip, barsSVG, legendHTML, calendarHTML } from './charts.js';
 
-const APP_VERSION = '1.16.1';
+const APP_VERSION = '1.16.2';
 const LOCK_AFTER_MS = 5 * 60 * 1000;
 
 // Защита от встраивания в чужие страницы.
@@ -4026,7 +4026,7 @@ function parsePasted(text) {
     t.ts ||= ts;
     const where = `№${i + 1} (${t.date || '?'} ${t.amount ?? ''})`;
     for (const k of Object.keys(t)) if (!TX_FIELDS.has(k)) errs.push(`${where}: лишнее поле «${k}»`);
-    if (typeof t.amount === 'number' && Math.round(t.amount * 100) !== t.amount * 100) errs.push(`${where}: больше двух знаков после точки`);
+    if (typeof t.amount === 'number' && Math.abs(Math.round(t.amount * 100) - t.amount * 100) > 1e-6) errs.push(`${where}: больше двух знаков после точки`);
     const cat = S.config.categories.find((c) => c.id === t.category);
     if (t.type === 'expense' && cat && cat.kind !== 'out') errs.push(`${where}: категория дохода у расхода`);
     if (t.type === 'income' && cat && cat.kind !== 'in') errs.push(`${where}: категория расхода у дохода`);
