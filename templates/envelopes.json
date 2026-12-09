@@ -42,7 +42,7 @@
       "kind": "savings",
       "accrual": "min",
       "default_envelope": "reserve",
-      "icon": "🛟",
+      "icon": "🛡️",
       "payout": "monthly"
     },
     {
@@ -109,7 +109,7 @@
       "account": "reserve",
       "type": "reserve",
       "target_months": 3,
-      "icon": "🛟"
+      "icon": "🛡️"
     },
     {
       "id": "trip",

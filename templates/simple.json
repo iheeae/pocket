@@ -82,7 +82,7 @@
       "account": "savings",
       "type": "reserve",
       "target_months": 3,
-      "icon": "🛟"
+      "icon": "🛡️"
     },
     {
       "id": "goals",
