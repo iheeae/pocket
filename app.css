@@ -723,3 +723,4 @@ body:has(.hb.dragging) { user-select: none; cursor: grabbing; }
 .xenv .seg button { font-size: 13px; white-space: normal; line-height: 1.2; padding: 8px 6px; }
 .env.gap { cursor: default; border-top: 1px dashed var(--line); }
 .env.gap .env-name { color: var(--text-2); font-size: 14px; }
+.link-in { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }

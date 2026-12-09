@@ -9,7 +9,7 @@ import * as Q from './qr.js';
 import * as B from './mascot.js';
 import { barsHTML, applyWidths, columnsSVG, attachTooltip, lineSVG, attachLineTooltip, barsSVG, legendHTML, calendarHTML } from './charts.js';
 
-const APP_VERSION = '1.16.6';
+const APP_VERSION = '1.16.7';
 const LOCK_AFTER_MS = 5 * 60 * 1000;
 
 // Защита от встраивания в чужие страницы.
@@ -574,17 +574,19 @@ function periodLine(tx, ps, t) {
   const min = S.config.period_income_min ?? 20000;
   const start = C.sortTx(tx).filter((x) => x.type === 'income' && x.amount >= min && x.date === ps).pop();
   const cat = start && ix().cat.get(start.category);
-  const head = start
-    ? `Период с ${C.fmtDate(ps)} — ${esc((cat?.name || 'доход').toLowerCase())} <b>${fmt(start.amount)}</b>`
-    : `Период с ${C.fmtDate(ps)} (начало учёта)`;
+  const head = start ? `С ${C.fmtDate(ps)}: ${esc((cat?.name || 'доход').toLowerCase())} <b>${fmt(start.amount)}</b>` : `С ${C.fmtDate(ps)} (начало учёта)`;
   const more = C.round2(t.income - (start?.amount || 0));
   const debts = tx.filter((x) => x.type === 'debt' && x.date >= ps && x.date <= C.today());
   const gave = C.round2(debts.filter((x) => x.dir === 'give').reduce((a, x) => a + x.amount, 0));
   const took = C.round2(debts.filter((x) => x.dir === 'take').reduce((a, x) => a + x.amount, 0));
-  return `<div class="sub">${head}${more > 0 ? ` · ещё пришло <b>${fmt(more)}</b>` : ''}</div>
-    <button class="sub link-sub" data-act="period-exp" data-d="${ps}">Потрачено за период: <b>${fmt(t.expense)}</b> ›</button>
-    ${gave || took ? `<button class="sub link-sub" data-act="nav" data-view="loans">${gave ? `Отдано в долги: <b>${fmt(gave)}</b>` : ''}${gave && took ? ' · ' : ''}${took ? `взято в долг: <b>${fmt(took)}</b>` : ''} ›</button>` : ''}
-    <div class="sub muted small">потрачено — покупки и платежи; переводы между своими счетами и деньги заказов не входят${gave || took ? ', долги — отдельной строкой' : ''}</div>`;
+  const parts = [
+    head,
+    more > 0 ? `ещё пришло <b>${fmt(more)}</b>` : '',
+    `<button class="link-in" data-act="period-exp" data-d="${ps}">потрачено <b>${fmt(t.expense)}</b></button>`,
+    gave ? `<button class="link-in" data-act="nav" data-view="loans">в долги <b>${fmt(gave)}</b></button>` : '',
+    took ? `<button class="link-in" data-act="nav" data-view="loans">в долг взято <b>${fmt(took)}</b></button>` : '',
+  ].filter(Boolean);
+  return `<div class="sub">${parts.join(' · ')}</div>`;
 }
 
 function homeOrder() {
