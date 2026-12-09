@@ -9,7 +9,7 @@ import * as Q from './qr.js';
 import * as B from './mascot.js';
 import { barsHTML, applyWidths, columnsSVG, attachTooltip, lineSVG, attachLineTooltip, barsSVG, legendHTML, calendarHTML } from './charts.js';
 
-const APP_VERSION = '1.17.1';
+const APP_VERSION = '1.17.2';
 const LOCK_AFTER_MS = 5 * 60 * 1000;
 
 // Защита от встраивания в чужие страницы.
@@ -2201,7 +2201,8 @@ function renderLoans() {
   const loans = S.config.loans || [];
   const act = loans.filter((l) => !l.archived);
   const calcs = act.map((l) => [l, C.loanCalc(S.config, l, tx)]);
-  const debt = calcs.reduce((s, [, c]) => s + c.balance, 0);
+  const owe = (l, c) => (c.balance > 0 && l.rate ? C.loanToday(S.config, l, tx).payoff : c.balance);
+  const debt = calcs.reduce((s, [l, c]) => s + owe(l, c), 0);
   const monthly = calcs.reduce((s, [, c]) => s + (c.balance > 0 ? c.payment : 0), 0);
   return `
   <h2 class="sect">Кредиты</h2>
@@ -2211,7 +2212,8 @@ function renderLoans() {
     const pct = Math.max(0, Math.min(1, 1 - c.balance / start));
     return `<button class="card loan" data-act="loan" data-id="${esc(l.id)}">
       <div class="loan-h"><b>${esc(l.name)}</b><span class="muted small">${esc(l.bank || '')}</span></div>
-      <div class="loan-bal"><span data-count="${c.balance}">${fmt(c.balance)}</span></div>
+      <div class="loan-bal"><span data-count="${owe(l, c)}">${fmt(owe(l, c))}</span></div>
+      ${c.balance > 0 && l.rate ? `<div class="muted small">долг ${fmt(c.balance)} + проценты на сегодня ${fmt(C.round2(owe(l, c) - c.balance))} — как в банке</div>` : ''}
       <span class="prog"><span class="prog-fill" data-w="${(pct * 100).toFixed(1)}"></span></span>
       <div class="loan-grid">
         <span>Ставка<b>${l.rate}%</b></span>
@@ -2220,7 +2222,7 @@ function renderLoans() {
         <span>Закроется<b>${c.balance > 0 ? monthYear(c.payoff) : 'закрыт'}</b></span>
       </div>
       ${c.balance > 0 ? `<div class="muted small">Ещё переплата процентами: <b class="neg">${fmt(c.interestFuture)}</b> · осталось платежей: ${c.monthsLeft}</div>` : ''}
-      ${c.balance > 0 && l.rate ? (() => { const d = C.loanToday(S.config, l, tx); return `<div class="muted small">Сегодня набежало <b>${fmt(d.accrued)}</b> · +${fmt(d.daily)} в день</div>`; })() : ''}
+      ${c.balance > 0 && l.rate ? (() => { const d = C.loanToday(S.config, l, tx); return `<div class="muted small">Проценты растут на +${fmt(d.daily)} в день</div>`; })() : ''}
     </button>`;
   }).join('') || empty('Кредитов нет.', 'idle')}
   <div class="toolbar"><button class="btn" data-act="loan-new">+ Добавить кредит</button></div>
@@ -2383,8 +2385,9 @@ function renderLoan() {
   return `
   <button class="btn link back" data-act="nav" data-view="loans">← Обязательства</button>
   <section class="hero">
-    <div class="label">${esc(l.name)}${l.bank ? ` · ${esc(l.bank)}` : ''} · остаток долга</div>
-    <div class="big"><span data-count="${c.balance}">${fmt(c.balance)}</span></div>
+    ${(() => { const d = c.balance > 0 && l.rate ? C.loanToday(S.config, l, tx) : null; const v = d ? d.payoff : c.balance; return `<div class="label">${esc(l.name)}${l.bank ? ` · ${esc(l.bank)}` : ''} · задолженность на сегодня</div>
+    <div class="big"><span data-count="${v}">${fmt(v)}</span></div>
+    ${d ? `<div class="sub">долг ${fmt(c.balance)} + проценты ${fmt(d.accrued)}</div>` : ''}`; })()}
     <div class="sub">Ставка <b>${l.rate}%</b> · платёж <b>${fmt(c.payment)}</b> ${l.pay_day ? `${l.pay_day}-го` : ''} · закроется в <b>${monthYearIn(c.payoff)}</b></div>
   </section>
   ${(() => {
