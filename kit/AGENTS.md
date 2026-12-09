@@ -85,7 +85,7 @@
                     "prepay_mode": "term|payment", "anchor": { "date": "2026-11-11", "balance": 183885.91 },
                     "principal": 186000, "pay_url": "https://…" } ],
   "recurring":  [ { "id": "vps", "name": "VPS", "amount": 899, "day": 4, "category": "hosting", "account": "card", "match": "VPS",
-                    "bank": "Тинькофф", "pay_url": "https://…" } ], // bank/pay_url — для кнопки «Оплатить» в напоминании
+                    "bank": "Тинькофф", "pay_url": "https://…" } ], // bank/pay_url — для кнопки «Оплатить» в напоминании; pay_url — https://… или приложение на Android: intent://#Intent;package=<id приложения>;S.browser_fallback_url=<https-адрес, urlencoded>;end
   "rules":      [ { "match": "лавка", "category": "delivery", "account": "card" } ], // автокатегория по тексту комментария
   "ui": { "home": [ { "id": "envs", "on": true } ] }, // порядок и видимость блоков главного экрана (правит приложение)
   "saved_reports": [ { "id": "r1", "name": "Еда за полгода", "tab": "tables", "range": "6m" } ], // сохранённые виды отчётов (правит приложение)

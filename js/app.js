@@ -9,7 +9,7 @@ import * as Q from './qr.js';
 import * as B from './mascot.js';
 import { barsHTML, applyWidths, columnsSVG, attachTooltip, lineSVG, attachLineTooltip, barsSVG, legendHTML, calendarHTML } from './charts.js';
 
-const APP_VERSION = '1.16.2';
+const APP_VERSION = '1.16.3';
 const LOCK_AFTER_MS = 5 * 60 * 1000;
 
 // Защита от встраивания в чужие страницы.
@@ -2870,9 +2870,17 @@ const BANKS = [
   [/райф|raif/i, 'https://online.raiffeisen.ru/'],
 ];
 const bankUrl = (name) => (name ? BANKS.find(([re]) => re.test(name))?.[1] : null) || null;
+// https:// — сайт; intent://…#Intent;package=…;end — приложение на Android (S.browser_fallback_url — сайт для ПК и iPhone)
 const safeUrl = (u) => {
   const v = String(u || '').trim();
-  return /^https:\/\/[^\s]+$/i.test(v) ? v : '';
+  return /^https:\/\/[^\s]+$/i.test(v) || /^intent:\/\/[^\s]*#Intent;[^\s]*end;?$/i.test(v) ? v : '';
+};
+const payHref = (u) => {
+  if (!/^intent:/i.test(u) || /Android/i.test(navigator.userAgent)) return u;
+  const m = u.match(/;S\.browser_fallback_url=([^;]+)/);
+  let f = '';
+  try { f = m ? decodeURIComponent(m[1]) : ''; } catch { f = ''; }
+  return /^https:\/\/[^\s]+$/i.test(f) ? f : '';
 };
 
 // что напомнить: просрочено, сегодня, завтра, в ближайшие 3 дня — пока не отмечено «Оплачено»
@@ -2883,7 +2891,7 @@ function dueList() {
     .map((u) => {
       const src = u.kind === 'loan' ? (S.config.loans || []).find((l) => l.id === u.id) : (S.config.recurring || []).find((r) => r.id === u.id);
       const days = Math.round((Date.parse(u.date) - Date.parse(td)) / 86400000);
-      return { ...u, days, url: safeUrl(src?.pay_url) || bankUrl(src?.bank) || '' };
+      return { ...u, days, url: payHref(safeUrl(src?.pay_url)) || bankUrl(src?.bank) || '' };
     })
     .sort((a, b) => a.days - b.days);
 }
@@ -3126,7 +3134,7 @@ function recSheet(r) {
     <label>Со счёта<select name="account">${accOptions(it.account || payAcc())}</select></label></div>
     <label>Узнавать по комментарию (необязательно)<input name="match" value="${esc(it.match || '')}"></label>
     <div class="row2"><label>Банк<input name="bank" value="${esc(it.bank || '')}" maxlength="40" placeholder="Сбер, ВТБ, Тинькофф…"></label>
-    <label><span class="lt">Ссылка на оплату ${H('Куда ведёт кнопка «Оплатить» в напоминании. Пусто — сайт банка, если банк указан.')}</span><input name="pay_url" type="url" value="${esc(it.pay_url || '')}" placeholder="https://…"></label></div>
+    <label><span class="lt">Ссылка на оплату ${H('Куда ведёт кнопка «Оплатить» в напоминании: https://… — сайт, intent://#Intent;package=…;end — приложение на Android. Пусто — сайт банка, если банк указан.')}</span><input name="pay_url" type="url" value="${esc(it.pay_url || '')}" placeholder="https://… или intent://…"></label></div>
     <div class="sheet-actions">${it.id ? `<button type="button" class="btn danger" data-act="rec-del" data-id="${esc(it.id)}">Удалить</button>` : ''}<button class="btn primary grow" type="submit">Сохранить</button></div>
   </form>`);
 }
