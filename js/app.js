@@ -9,7 +9,7 @@ import * as Q from './qr.js';
 import * as B from './mascot.js';
 import { barsHTML, applyWidths, columnsSVG, attachTooltip, lineSVG, attachLineTooltip, barsSVG, legendHTML, calendarHTML } from './charts.js';
 
-const APP_VERSION = '1.16.7';
+const APP_VERSION = '1.17.0';
 const LOCK_AFTER_MS = 5 * 60 * 1000;
 
 // Защита от встраивания в чужие страницы.
@@ -366,7 +366,7 @@ function fail(e) {
 
 // ---------- навигация ----------
 
-const TITLES = { home: 'Обзор', ops: 'Операции', env: 'Конверты', rep: 'Отчёты', q: 'Вопросы', set: 'Настройки', 'cfg-cat': 'Категории', 'cfg-env': 'Конверты и цели', 'cfg-acc': 'Счета', 'cfg-open': 'Входящие остатки', 'cfg-gen': 'Общие', loans: 'Долги', loan: 'Кредит', cat: 'Категория', plans: 'Планы', plan: 'План', 'cfg-rec': 'Регулярные платежи', 'lst-rules': 'Правила категорий', 'lst-tpl': 'Шаблоны', log: 'Журнал изменений', 'cfg-home': 'Главный экран' };
+const TITLES = { home: 'Обзор', ops: 'Операции', env: 'Деньги', rep: 'Отчёты', q: 'Вопросы', set: 'Настройки', 'cfg-cat': 'Категории', 'cfg-env': 'Конверты и цели', 'cfg-acc': 'Счета', 'cfg-open': 'Входящие остатки', 'cfg-gen': 'Период и счета по умолчанию', loans: 'Обязательства', loan: 'Кредит', cat: 'Категория', plans: 'Планы', plan: 'План', 'cfg-rec': 'Регулярные платежи', 'lst-rules': 'Правила категорий', 'lst-tpl': 'Шаблоны', log: 'Журнал изменений', 'cfg-home': 'Главный экран' };
 
 function go(view) {
   if (!S.repo) return;
@@ -468,6 +468,16 @@ function txRow(t, { date = false } = {}) {
   </button>`;
 }
 
+// конверты на период: сначала те, из которых тратишь чаще (по числу трат за 60 дней), «Свободные» и «Нераспределено» — внизу
+function sortSpend(envs, tx) {
+  const from = C.addDays(C.today(), -60);
+  const cnt = new Map();
+  for (const t of tx) if (t.type === 'expense' && t.date >= from) { const e = C.envelopeForExpense(S.config, t); cnt.set(e, (cnt.get(e) || 0) + 1); }
+  const order = new Map(S.config.envelopes.map((e, i) => [e.id, i]));
+  const tail = (e) => (e.type === 'unalloc' ? 2 : e.id === 'free' || /свобод/i.test(e.name) ? 1 : 0);
+  return [...envs].sort((a, b) => tail(a) - tail(b) || (cnt.get(b.id) || 0) - (cnt.get(a.id) || 0) || (order.get(a.id) ?? 999) - (order.get(b.id) ?? 999));
+}
+
 function envRows(envs, R, st, editable = false) {
   return envs
     .map((e) => {
@@ -516,7 +526,7 @@ function renderHome() {
     interest: () => interestCard(),
     plan: () => planCard(),
     envs: () => {
-      const spend = [...x.env.values()].filter((e) => (e.type === 'period' && (!e.archived || nz(e))) || (e.type === 'unalloc' && nz(e)));
+      const spend = sortSpend([...x.env.values()].filter((e) => (e.type === 'period' && (!e.archived || nz(e))) || (e.type === 'unalloc' && nz(e))), tx);
       return spend.length ? `<section class="card"><h3>Сколько можно тратить</h3>${envRows(spend, R, C.envelopeStatus(S.config, tx))}</section>` : '';
     },
     upcoming: () => upcomingCard(),
@@ -528,12 +538,12 @@ function renderHome() {
     },
     goals: () => {
       const gs = [...x.env.values()].filter((e) => (e.type === 'goal' || e.type === 'reserve') && e.target && !e.archived);
-      return gs.length ? `<section class="card"><div class="h3row"><h3>Цели и подушка</h3><button class="btn link" data-act="nav" data-view="env">Конверты</button></div>${envRows(gs, R, C.envelopeStatus(S.config, tx))}</section>` : '';
+      return gs.length ? `<section class="card"><div class="h3row"><h3>Цели и подушка</h3><button class="btn link" data-act="nav" data-view="env">Деньги</button></div>${envRows(gs, R, C.envelopeStatus(S.config, tx))}</section>` : '';
     },
     debts: () => ((S.config.debts || []).length ? peopleCard(tx, 'Долги людей') : ''),
     projects: () => ((S.config.projects || []).some((p) => p.status !== 'done') ? projectsCard(tx) : ''),
     forecast: () => forecastCard(),
-    accounts: () => `<section class="card"><div class="h3row"><h3>Остатки на счетах</h3><button class="btn link" data-act="nav" data-view="env">Конверты</button></div>
+    accounts: () => `<section class="card"><div class="h3row"><h3>Остатки на счетах</h3><button class="btn link" data-act="nav" data-view="env">Деньги</button></div>
       ${S.config.accounts.filter((a) => !a.archived || R.money[a.id]).map((a) => `<div class="settle"><span>${esc(withIco(a))}</span><b>${fmtA(R.money[a.id] || 0, a.id)}</b></div>`).join('')}</section>`,
   };
 
@@ -753,39 +763,40 @@ function renderOps() {
 }
 
 function renderEnv() {
-  const R = C.compute(S.config, allTx());
-  const st = C.envelopeStatus(S.config, allTx());
+  const tx = allTx();
+  const R = C.compute(S.config, tx);
+  const st = C.envelopeStatus(S.config, tx);
   const x = ix();
-  const cards = S.config.accounts
-    .map((a) => {
-      const nz = (e) => Math.abs(R.budget[e.id] || 0) >= 0.01;
-      const real = [...x.env.values()].filter((e) => e.account === a.id && e.type !== 'unalloc' && (!e.archived || nz(e)));
-      const envs = [...x.env.values()].filter((e) => e.account === a.id && (e.type !== 'unalloc' ? (!e.archived || nz(e)) : nz(e) || real.length > 1));
-      if (a.archived && !R.money[a.id]) return '';
-      const ic = C.interestCalc(S.config, allTx(), a);
-      const gap = R.gaps.find((g) => g.account === a.id);
-      if (a.kind === 'cash' && !R.money[a.id] && !gap) return '';
-      const single = envs.length === 1 && envs[0].id === C.defaultEnvelope(S.config, a.id);
-      const g = single ? C.goalStatus(envs[0], R.budget[envs[0].id] || 0) : null;
-      return `<section class="card">
-        <div class="acc-h"><h3>${esc(withIco(a))}</h3><span class="acc-v">${fmtA(R.money[a.id] || 0, a.id)}${isForeign(a.id) && S.rates?.[C.accCur(S.config, a.id)] ? `<small class="muted"> ≈ ${fmt((R.money[a.id] || 0) * S.rates[C.accCur(S.config, a.id)])}</small>` : ''}</span>
-          <span class="acc-tools"><button class="icon-btn sm" data-act="cfg-edit" data-kind="acc" data-id="${esc(a.id)}" aria-label="Изменить счёт" title="Изменить счёт">${I('edit')}</button>${single ? `<button class="icon-btn sm" data-act="cfg-edit" data-kind="env" data-id="${esc(envs[0].id)}" aria-label="Цель и лимит" title="Цель и лимит">${I('target')}</button>` : `<button class="icon-btn sm" data-act="cfg-new" data-kind="env" data-sub="${esc(a.id)}" aria-label="Добавить конверт" title="Добавить конверт">${I('plus')}</button>`}</span></div>
-        ${single ? (g ? `<button class="env solo" data-act="env" data-id="${esc(envs[0].id)}"><span class="prog"><span class="prog-fill" data-w="${(g.pct * 100).toFixed(1)}"></span></span>
-            <span class="env-sub">из ${fmtA(g.target, a.id)}${g.perPeriod ? ` · ${fmtA(g.perPeriod, a.id)} в период` : ''}</span>${goalLine(envs[0])}</button>` : '')
-          : envRows(envs, R, st, true)}
-        ${gapRow(a, R)}
-        ${ic ? interestLine(a, ic) : ''}
-      </section>`;
-    })
-    .join('');
+  const nz = (e) => Math.abs(R.budget[e.id] || 0) >= 0.01;
+  const live = (e) => !e.archived || nz(e);
+  const all = [...x.env.values()];
+  const sec = (title, hint, envs) => (envs.length ? `<section class="card"><h3>${title} ${H(hint)}</h3>${envRows(envs, R, st, true)}</section>` : '');
+  const unalloc = all.filter((e) => e.type === 'unalloc' && nz(e));
+  const period = sortSpend(all.filter((e) => e.type === 'period' && live(e)), tx);
+  const fixed = all.filter((e) => e.type === 'fixed' && live(e));
+  const saving = all.filter((e) => (e.type === 'reserve' || e.type === 'goal') && live(e));
+  const accs = S.config.accounts.filter((a) => !a.archived || Math.abs(R.money[a.id] || 0) >= 0.01);
+  const accCard = `<section class="card"><h3>Счета ${H('Сколько денег лежит на каждом счёте в банке. Конверты выше — на что эти деньги отложены.')}</h3>
+    ${accs.map((a) => {
+      const ic = C.interestCalc(S.config, tx, a);
+      return `<div class="acc-row"><div class="acc-h"><span>${esc(withIco(a))}</span><span class="acc-v">${fmtA(R.money[a.id] || 0, a.id)}${isForeign(a.id) && S.rates?.[C.accCur(S.config, a.id)] ? `<small class="muted"> ≈ ${fmt((R.money[a.id] || 0) * S.rates[C.accCur(S.config, a.id)])}</small>` : ''}</span>
+        <span class="acc-tools"><button class="icon-btn sm" data-act="cfg-edit" data-kind="acc" data-id="${esc(a.id)}" aria-label="Изменить счёт" title="Изменить счёт">${I('edit')}</button></span></div>
+        ${gapRow(a, R)}${ic ? interestLine(a, ic) : ''}</div>`;
+    }).join('')}
+  </section>`;
   return `
   <div class="toolbar">
     <button class="btn" data-act="add" data-type="alloc">Распределить</button>
     <button class="btn" data-act="add" data-type="transfer">Перевести</button>
-    <button class="btn" data-act="nav" data-view="plans">Планы</button>
+    <button class="btn" data-act="nav" data-view="plans">Все планы</button>
+    <button class="btn" data-act="cfg-new" data-kind="env" data-sub="${esc(period[0]?.account || S.config.defaults?.account || '')}">+ Конверт</button>
   </div>
-  ${cards}
-  ${projectsCard(allTx())}
+  ${planCard()}
+  ${sec('Не распределено', 'Деньги на счёте, которые ещё не разложены по конвертам. Нажмите «Распределить».', unalloc)}
+  ${sec('На период', 'Деньги на жизнь до следующего дохода. Сверху — то, на что тратите чаще всего.', period)}
+  ${sec('Обязательные платежи', 'Отложено на кредит, связь, подписки. Сами платежи и их даты — во вкладке «Обязательства».', fixed)}
+  ${sec('Подушка и цели', 'Накопления: сколько собрано и сколько осталось до цели.', saving)}
+  ${accCard}
   ${forecastCard()}`;
 }
 
@@ -823,25 +834,28 @@ function renderQuestions() {
 
 function renderSettings() {
   const th = localStorage.getItem('pocket.theme') || 'auto';
-  const ref = (v, n, sub) => `<button class="cfg-link" data-act="nav" data-view="${v}"><span>${n}</span><span class="muted small">${sub}</span><span class="chev">›</span></button>`;
+  const ref = (v, n, sub) => `<button class="cfg-link" data-act="nav" data-view="${v}"><span class="cfg-st"><span>${n}</span><span class="muted small">${sub}</span></span><span></span><span class="chev">›</span></button>`;
   const cnt = (l) => l.filter((x) => !x.archived).length;
+  const d = (n, txt) => `${n ? n + ' · ' : ''}${txt}`;
   return `
   <section class="card">
-    <h3>Справочники</h3>
-    ${ref('cfg-cat', 'Категории', cnt(S.config.categories))}
-    ${ref('cfg-env', 'Конверты и цели', cnt(S.config.envelopes))}
-    ${ref('cfg-acc', 'Счета', cnt(S.config.accounts))}
-    ${ref('cfg-rec', 'Регулярные платежи', (S.config.recurring || []).length)}
-    ${ref('lst-rules', 'Правила категорий', (S.config.rules || []).length)}
-    ${ref('lst-tpl', 'Шаблоны', (S.config.templates || []).length)}
-    ${ref('cfg-open', 'Входящие остатки', S.config.opening?.date ? 'с ' + C.fmtDate(S.config.opening.date) : '')}
-    ${ref('cfg-home', 'Главный экран', '')}
-    ${ref('cfg-gen', 'Общие', '')}
+    <h3>Учёт</h3>
+    ${ref('cfg-cat', 'Категории', d(cnt(S.config.categories), 'на что тратите и откуда приходит: продукты, такси, зарплата'))}
+    ${ref('cfg-env', 'Конверты и цели', d(cnt(S.config.envelopes), 'на что отложены деньги: еда, платежи, подушка'))}
+    ${ref('cfg-acc', 'Счета', d(cnt(S.config.accounts), 'карты, накопительные счета, наличные'))}
+    ${ref('cfg-gen', 'Период и счета по умолчанию', 'с какого дохода начинается период, куда по умолчанию пишутся траты')}
   </section>
   <section class="card">
-    <h3>Репозиторий ${H('Можно подключить несколько хранилищ (личное, семейное, рабочее) — у каждого свой токен и свой PIN. Переключение — здесь или на экране входа.')}</h3>
+    <h3>Автоматизация</h3>
+    ${ref('lst-rules', 'Правила категорий', d((S.config.rules || []).length, 'категория ставится сама по слову в комментарии'))}
+    ${ref('lst-tpl', 'Шаблоны', d((S.config.templates || []).length, 'частые операции в одно нажатие'))}
+    <p class="muted small">Регулярные платежи — во вкладке «Обязательства».</p>
+  </section>
+  <section class="card">
+    <h3>Данные и хранилища ${H('Можно подключить несколько хранилищ (личное, семейное, рабочее) — у каждого свой токен и свой PIN. Переключение — здесь или на экране входа.')}</h3>
     <p>${V.load()?.meta?.label ? `<b>${esc(V.load().meta.label)}</b> · ` : ''}${esc(S.repo.owner)}/${esc(S.repo.repo)} · ветка ${esc(S.repo.branch)}</p>
     ${V.extras().map((x, i) => `<div class="cfg-link"><span>${esc(V.label(x))}</span><span class="row-btns"><button class="btn small" data-act="vault-use" data-i="${i}">Открыть</button><button class="btn small danger" data-act="vault-drop" data-i="${i}">Убрать</button></span></div>`).join('')}
+    ${ref('cfg-open', 'Входящие остатки', 'сколько было на счетах в день старта учёта' + (S.config.opening?.date ? ' · ' + C.fmtDate(S.config.opening.date) : ''))}
     <p class="muted small">Операций: ${allTx().length} · файлов по месяцам: ${Object.keys(S.months).length}</p>
     <button class="btn" data-act="refresh">Обновить данные</button>
     <button class="btn" data-act="backup">Резервная копия (JSON)</button>
@@ -850,11 +864,13 @@ function renderSettings() {
     <button class="btn" data-act="vault-add">+ Ещё хранилище</button>
   </section>
   <section class="card">
-    <h3>Тема</h3>
+    <h3>Вид</h3>
+    ${ref('cfg-home', 'Главный экран', 'какие блоки показывать на обзоре и в каком порядке')}
+    <h4>Тема</h4>
     <div class="chips">${[['auto', 'Как в системе'], ['dark', 'Тёмная'], ['light', 'Светлая']].map(([k, n]) => `<button class="chip ${th === k ? 'on' : ''}" data-act="theme" data-k="${k}">${n}</button>`).join('')}</div>
-    <h3>Буся ${H('Маскот: встречает на входе, реагирует на сохранение и ошибки, ждёт на пустых экранах. Настройка этого браузера.')}</h3>
+    <h4>Буся ${H('Маскот: встречает на входе, реагирует на сохранение и ошибки, ждёт на пустых экранах. Настройка этого браузера.')}</h4>
     <div class="chips">${[['on', 'Показывать'], ['off', 'Скрыть']].map(([k, n]) => `<button class="chip ${(B.enabled() ? 'on' : 'off') === k ? 'on' : ''}" data-act="busya" data-k="${k}">${n}</button>`).join('')}</div>
-    <h3>Анимации ${matchMedia('(prefers-reduced-motion: reduce)').matches ? H('Система просит уменьшить движение, поэтому «Как в системе» = без анимаций.') : ''}</h3>
+    <h4>Анимации ${matchMedia('(prefers-reduced-motion: reduce)').matches ? H('Система просит уменьшить движение, поэтому «Как в системе» = без анимаций.') : ''}</h4>
     <div class="chips">${[['auto', 'Как в системе'], ['on', 'Всегда'], ['off', 'Выключены']].map(([k, n]) => `<button class="chip ${(localStorage.getItem('pocket.motion') || 'auto') === k ? 'on' : ''}" data-act="motion" data-k="${k}">${n}</button>`).join('')}</div>
   </section>
   <section class="card">
@@ -2200,7 +2216,18 @@ function renderLoans() {
   }).join('') || empty('Кредитов нет.', 'idle')}
   <div class="toolbar"><button class="btn" data-act="loan-new">+ Добавить кредит</button></div>
   ${loans.some((l) => l.archived) ? `<details class="card"><summary>Архив кредитов</summary>${loans.filter((l) => l.archived).map((l) => `<button class="cfg-link" data-act="loan" data-id="${esc(l.id)}"><span>${esc(l.name)}</span><span class="muted small">${esc(l.bank || '')}</span><span class="chev">›</span></button>`).join('')}</details>` : ''}
-  ${peopleCard(tx)}`;
+  ${peopleCard(tx, 'Долги')}
+  ${recurringCard()}
+  ${projectsCard(tx)}`;
+}
+
+function recurringCard() {
+  const x = ix();
+  const list = (S.config.recurring || []).filter((r) => !r.archived).sort((a, b) => a.day - b.day);
+  return `<section class="card"><div class="h3row"><h3>Регулярные платежи ${H('Ежемесячные платежи: подписки, связь, хостинг. Кредиты сюда не входят — они выше. Напоминание появляется на обзоре за 3 дня.')}</h3><button class="btn link" data-act="nav" data-view="cfg-rec">Изменить</button></div>
+    ${list.map((r) => `<div class="settle"><span>${esc(r.name)} <span class="muted small">· ${r.day}-го · ${esc(x.acc.get(r.account)?.name || '')}</span></span><b>${fmt(r.amount)}</b></div>`).join('') || '<p class="muted small">Пока нет. Нажмите «Изменить», чтобы добавить.</p>'}
+    ${list.length ? `<div class="settle muted small"><span>Всего в месяц</span><b>${fmt(list.reduce((a, r) => a + r.amount, 0))}</b></div>` : ''}
+  </section>`;
 }
 
 // ---------- заказы ----------
@@ -2341,7 +2368,7 @@ function renderLoan() {
   const cs = S.calc[l.id] || { extra: '', amount: '', date: C.addDays(C.today(), 1), mode: l.prepay_mode || 'term' };
   S.calc[l.id] = cs;
   return `
-  <button class="btn link back" data-act="nav" data-view="loans">← Долги</button>
+  <button class="btn link back" data-act="nav" data-view="loans">← Обязательства</button>
   <section class="hero">
     <div class="label">${esc(l.name)}${l.bank ? ` · ${esc(l.bank)}` : ''} · остаток долга</div>
     <div class="big"><span data-count="${c.balance}">${fmt(c.balance)}</span></div>
@@ -2958,7 +2985,7 @@ function upcomingCard() {
   if (!list.length) return '';
   return `<section class="card"><div class="h3row"><h3>Ближайшие платежи</h3><button class="btn link" data-act="go-cal">Календарь</button></div>
     ${list.map((u) => `<div class="upc ${u.overdue ? 'od' : ''}">
-      <span class="upc-d">${C.fmtDate(u.date)}</span><span class="upc-n">${esc(u.name)}${u.overdue ? ' <span class="badge warn">просрочен?</span>' : ''}</span><b>${fmt(u.amount)}</b>
+      <span class="upc-n">${esc(u.name)}${u.overdue ? ' <span class="badge warn">просрочен?</span>' : ''}<span class="upc-d">${C.fmtDate(u.date)}</span></span><b>${fmt(u.amount)}</b>
       ${u.paid ? '<span class="muted small">оплачено</span>' : `<button class="btn small" data-act="upc-pay" data-kind="${u.kind}" data-id="${esc(u.id)}" data-date="${u.date}">Оплачено</button>`}
     </div>`).join('')}
   </section>`;
@@ -3020,7 +3047,7 @@ function planItemText(i) {
 
 function renderPlans() {
   const ds = Object.keys(S.plans || {}).sort().reverse();
-  return `<button class="btn link back" data-act="nav" data-view="env">← Конверты</button>
+  return `<button class="btn link back" data-act="nav" data-view="env">← Деньги</button>
   <div class="toolbar"><button class="btn" data-act="plan-new">+ Новый план</button></div>
   ${ds.length ? ds.map((d) => {
     const p = S.plans[d].data, items = p.items || [];
@@ -3152,7 +3179,7 @@ function renderCfgRec() {
   const x = ix();
   const list = S.config.recurring || [];
   const sugg = C.detectRecurring(S.config, allTx());
-  return `${back}<section class="card"><div class="h3row"><h3>Регулярные платежи ${H('Показываются в «Ближайших платежах» на обзоре. Кредиты добавляются автоматически.')}</h3><button class="btn link" data-act="rec-new">+ Добавить</button></div>
+  return `<button class="btn link back" data-act="nav" data-view="loans">← Обязательства</button><section class="card"><div class="h3row"><h3>Регулярные платежи ${H('Показываются в «Ближайших платежах» на обзоре. Кредиты добавляются автоматически.')}</h3><button class="btn link" data-act="rec-new">+ Добавить</button></div>
     ${list.map((r) => `<div class="cfg-row ${r.archived ? 'arch' : ''}"><button class="cfg-main" data-act="rec-edit" data-id="${esc(r.id)}"><span>${esc(r.name)}</span><span class="muted small">${fmt(r.amount)} · ${r.day}-го · ${esc(x.cat.get(r.category)?.name || '')}</span></button></div>`).join('') || '<p class="muted small">Пока пусто.</p>'}
   </section>
   ${sugg.length ? `<section class="card"><h3>Похоже на регулярные ${H('Одинаковая сумма примерно в одно число разных месяцев.')}</h3>

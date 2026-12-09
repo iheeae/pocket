@@ -306,7 +306,7 @@ details summary { cursor: pointer; padding: 8px 0 4px; }
 .cal-wrap { margin-top: 10px; }
 .hero .big .dl { font-size: 14px; vertical-align: middle; }
 .prog.over .prog-fill { background: var(--neg); }
-.upc { display: grid; grid-template-columns: 78px 1fr auto auto; gap: 8px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
+.upc { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
 .upc:first-of-type { border-top: 0; }
 .upc-d { color: var(--text-2); font-size: 13px; }
 .upc.od .upc-d { color: var(--warn); }
@@ -321,7 +321,7 @@ details summary { cursor: pointer; padding: 8px 0 4px; }
 .chk { width: 30px; height: 30px; border-radius: 9px; border: 2px solid var(--line); background: none; color: #fff; font-weight: 800; }
 .pli.done .chk { background: var(--pos); border-color: var(--pos); }
 .hero .big .muted { font-size: 20px; font-weight: 600; }
-.upc-n { min-width: 0; overflow-wrap: anywhere; line-height: 1.25; }
+.upc-n { min-width: 0; overflow-wrap: break-word; hyphens: auto; line-height: 1.25; }
 .upc b { white-space: nowrap; }
 .toast.has-act { pointer-events: auto; display: flex; align-items: center; gap: 14px; }
 .toast-act { border: 0; background: none; color: var(--accent); font-weight: 700; padding: 0; }
@@ -724,3 +724,10 @@ body:has(.hb.dragging) { user-select: none; cursor: grabbing; }
 .env.gap { cursor: default; border-top: 1px dashed var(--line); }
 .env.gap .env-name { color: var(--text-2); font-size: 14px; }
 .link-in { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
+#nav button > span:last-child { white-space: nowrap; font-size: min(11px, 2.6vw); }
+.sect-sub { margin: -4px 0 8px; }
+.acc-row { padding: 8px 0; border-top: 1px solid var(--line); }
+.acc-row:first-of-type { border-top: 0; }
+.card h4 { font-size: 13px; color: var(--text-2); margin: 14px 0 6px; font-weight: 600; }
+.upc-n .upc-d { display: block; font-size: 12.5px; margin-top: 2px; }
+.cfg-st { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
